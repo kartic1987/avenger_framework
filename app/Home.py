@@ -50,53 +50,83 @@ def _make_progress_callback(progress_bar):
     return _callback
 
 
-def _select_pdf_page_range(file_bytes: bytes, filename: str, key_prefix: str) -> tuple[tuple[int, int] | None, bool]:
-    """Return (page_range, requires_manual_start) for large scanned PDFs."""
-    if not filename.lower().endswith(".pdf"):
-        return None, False
-    from core.document_loader import get_pdf_page_count, pdf_needs_ocr
-
-    total_pages = get_pdf_page_count(file_bytes)
-    if total_pages <= 10 or not pdf_needs_ocr(file_bytes):
-        return None, False
-
-    st.caption(
-        f"Scanned PDF detected ({total_pages} pages). Choose a page range for fast offline OCR or process all pages."
+def _record_module_audit(
+    module_key: str,
+    action: str,
+    target: str = "",
+    status: str = "SUCCESS",
+    details: dict | None = None,
+    actor_role: str = "User",
+) -> None:
+    """Persist an audit event for any active module."""
+    from core.audit import AuditLogger
+    AuditLogger(module=module_key).record(
+        action=action,
+        actor_role=actor_role,
+        target=target,
+        status=status,
+        details=details or {},
     )
-    mode = st.segmented_control(
-        "Pages to process",
-        ["Page range", "All pages"],
-        default="Page range",
-        key=f"{key_prefix}_page_mode",
-    )
-    if mode == "All pages":
-        return None, True
 
-    col1, col2 = st.columns(2)
-    start_page = int(
-        col1.number_input(
-            "Start page",
-            min_value=1,
-            max_value=total_pages,
-            value=1,
-            step=1,
-            key=f"{key_prefix}_start_page",
+
+def _render_audit_log_view(active_module: str, modules_map: dict[str, str]) -> None:
+    """Render persisted audit logs for the currently active module."""
+    import pandas as pd
+    from core.audit import clear_audit_events, read_audit_events
+
+    st.subheader(f"Audit Log — {modules_map[active_module]}")
+    st.caption(f"Showing persisted audit trail events for {modules_map[active_module]}.")
+
+    events = read_audit_events(module=active_module)
+
+    if not events:
+        st.info(f"No audit events recorded yet for {modules_map[active_module]}.")
+        if read_audit_events(module=None):
+            if st.button("Delete All Existing Logs", icon=":material/delete:", key="audit_delete_all_empty_btn"):
+                clear_audit_events(module=None)
+                st.session_state.pop("loan_validation_cache", None)
+                st.rerun()
+        return
+
+    actions = sorted({e.get("action", "") for e in events if e.get("action")})
+    selected_actions = st.multiselect(
+        "Filter by action",
+        options=actions,
+        default=[],
+        key="audit_action_filter",
+    )
+    filtered = [e for e in events if not selected_actions or e.get("action") in selected_actions]
+
+    rows = [
+        {
+            "Timestamp (UTC)": e.get("timestamp_utc"),
+            "Module": e.get("module"),
+            "Action": e.get("action"),
+            "Role": e.get("actor_role"),
+            "Target": e.get("target"),
+            "Status": e.get("status"),
+            "Details": json.dumps(e.get("details", {}), ensure_ascii=False),
+        }
+        for e in filtered
+    ]
+    st.dataframe(
+        pd.DataFrame(rows),
+        hide_index=True,
+        alt="Audit log events for the active module",
+    )
+
+    with st.container(horizontal=True):
+        st.download_button(
+            "Download Audit Log (JSON)",
+            data=json.dumps(filtered, indent=2, ensure_ascii=False, default=str),
+            file_name=f"audit_log_{active_module}.json",
+            mime="application/json",
+            key="audit_download_json_btn",
         )
-    )
-    end_key = f"{key_prefix}_end_page"
-    if end_key in st.session_state and st.session_state[end_key] < start_page:
-        st.session_state[end_key] = start_page
-    end_page = int(
-        col2.number_input(
-            "End page",
-            min_value=start_page,
-            max_value=total_pages,
-            value=min(max(start_page + 9, start_page), total_pages),
-            step=1,
-            key=end_key,
-        )
-    )
-    return (start_page, end_page), True
+        if st.button("Delete All Existing Logs", icon=":material/delete:", key="audit_delete_all_btn"):
+            clear_audit_events(module=None)
+            st.session_state.pop("loan_validation_cache", None)
+            st.rerun()
 
 
 from core.config import APP_MODULE
@@ -132,6 +162,8 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
+st.session_state.setdefault("show_audit_log", False)
+
 module_keys = list(MODULES.keys())
 active_module = st.sidebar.selectbox(
     "Active Module",
@@ -139,6 +171,19 @@ active_module = st.sidebar.selectbox(
     index=module_keys.index(APP_MODULE),
     format_func=lambda key: MODULES[key],
     key="active_module_selector",
+    on_change=lambda: st.session_state.__setitem__("show_audit_log", False),
+)
+
+st.sidebar.divider()
+st.sidebar.button(
+    "Audit Log",
+    icon=":material/history:",
+    type="tertiary",
+    key="nav_audit_btn",
+    on_click=lambda: st.session_state.__setitem__(
+        "show_audit_log", not st.session_state.get("show_audit_log", False)
+    ),
+    help="View persisted audit events for the active module.",
 )
 
 st.title(f"🧠 {MODULES[active_module]}")
@@ -148,10 +193,13 @@ st.divider()
 
 
 # ==================================================
-# 4. DOCUMENT INTELLIGENCE
+# 4. DOCUMENT INTELLIGENCE & AUDIT VIEW
 # ==================================================
 
-if active_module == "document":
+if st.session_state["show_audit_log"]:
+    _render_audit_log_view(active_module, MODULES)
+
+elif active_module == "document":
 
     from core.llm import LLMClient
     from core.document_loader import extract_text
@@ -166,30 +214,30 @@ if active_module == "document":
 
     if uploaded_file:
         file_bytes = uploaded_file.getvalue()
-        page_range, needs_extract_click = _select_pdf_page_range(
-            file_bytes, uploaded_file.name, key_prefix="doc"
-        )
-        range_label = f"{page_range[0]}-{page_range[1]}" if page_range else "all"
-        file_key = f"{uploaded_file.name}:{len(file_bytes)}:{hashlib.sha256(file_bytes).hexdigest()}:{range_label}"
+        file_key = f"{uploaded_file.name}:{len(file_bytes)}:{hashlib.sha256(file_bytes).hexdigest()}"
         cached_doc = st.session_state.get("extracted_doc_cache")
 
         if cached_doc and cached_doc.get("key") == file_key:
             document_text = cached_doc["text"]
         else:
-            if needs_extract_click and not st.button("Extract PDF Text", type="primary", key="doc_extract_btn"):
-                st.stop()
             progress_bar = st.progress(0.0, text="Extracting document text...")
             document_text = extract_text(
                 file_bytes,
                 uploaded_file.name,
                 progress_callback=_make_progress_callback(progress_bar),
-                page_range=page_range,
             )
             progress_bar.empty()
             st.session_state["extracted_doc_cache"] = {
                 "key": file_key,
                 "text": document_text,
             }
+            _record_module_audit(
+                "document",
+                action="TEXT_EXTRACTED",
+                target=uploaded_file.name,
+                status="SUCCESS" if document_text.strip() else "EMPTY",
+                details={"chars": len(document_text)},
+            )
 
         if not document_text.strip():
             st.warning("No text could be extracted from the document.")
@@ -223,11 +271,25 @@ if active_module == "document":
                         progress_callback=_make_progress_callback(progress_bar),
                     )
                     progress_bar.empty()
+                    _record_module_audit(
+                        "document",
+                        action="DOCUMENT_SUMMARIZED",
+                        target=uploaded_file.name,
+                        status="SUCCESS",
+                        details={"model": engine.llm.model, "summary_chars": len(result)},
+                    )
 
                     st.subheader("Document Summary")
                     st.write(result)
 
                 except Exception as e:
+                    _record_module_audit(
+                        "document",
+                        action="DOCUMENT_SUMMARIZED",
+                        target=uploaded_file.name,
+                        status="FAILED",
+                        details={"error": str(e)},
+                    )
                     st.error(f"Processing error: {e}")
 
         elif operation == "Extract Structured Information":
@@ -254,11 +316,25 @@ if active_module == "document":
                         progress_callback=_make_progress_callback(progress_bar),
                     )
                     progress_bar.empty()
+                    _record_module_audit(
+                        "document",
+                        action="FIELDS_EXTRACTED",
+                        target=uploaded_file.name,
+                        status="SUCCESS",
+                        details={"fields": field_list, "model": engine.llm.model},
+                    )
 
                     st.subheader("Extracted Information")
                     st.json(result)
 
                 except Exception as e:
+                    _record_module_audit(
+                        "document",
+                        action="FIELDS_EXTRACTED",
+                        target=uploaded_file.name,
+                        status="FAILED",
+                        details={"fields": field_list, "error": str(e)},
+                    )
                     st.error(f"Extraction error: {e}")
 
 
@@ -281,9 +357,6 @@ elif active_module == "rag":
 
     if uploaded_file:
         rag_file_bytes = uploaded_file.getvalue()
-        rag_page_range, _ = _select_pdf_page_range(
-            rag_file_bytes, uploaded_file.name, key_prefix="rag"
-        )
 
         if st.button("Index Document", type="primary"):
 
@@ -293,15 +366,28 @@ elif active_module == "rag":
                     uploaded_file.name,
                     rag_file_bytes,
                     progress_callback=_make_progress_callback(progress_bar),
-                    page_range=rag_page_range,
                 )
                 progress_bar.empty()
+                _record_module_audit(
+                    "rag",
+                    action="DOCUMENT_INDEXED",
+                    target=uploaded_file.name,
+                    status="SUCCESS",
+                    details={"chunks": chunks},
+                )
 
                 st.success(
                     f"Successfully indexed {chunks} text chunks."
                 )
 
             except Exception as e:
+                _record_module_audit(
+                    "rag",
+                    action="DOCUMENT_INDEXED",
+                    target=uploaded_file.name,
+                    status="FAILED",
+                    details={"error": str(e)},
+                )
                 st.error(f"Indexing error: {e}")
 
     st.divider()
@@ -324,6 +410,13 @@ elif active_module == "rag":
                 with st.spinner("Searching knowledge sources..."):
 
                     result = rag.ask(question)
+                _record_module_audit(
+                    "rag",
+                    action="KNOWLEDGE_QUERIED",
+                    target="knowledge_base",
+                    status="SUCCESS",
+                    details={"sources_matched": len(result.get("sources", []))},
+                )
 
                 st.subheader("Answer")
                 st.write(result["answer"])
@@ -390,6 +483,13 @@ elif active_module == "classification":
                         case_description,
                         category_list
                     )
+                _record_module_audit(
+                    "classification",
+                    action="CASE_CLASSIFIED",
+                    target="case_description",
+                    status="SUCCESS",
+                    details={"categories": category_list},
+                )
 
                 st.subheader("Classification Result")
                 st.write(result["result"])
@@ -416,6 +516,13 @@ elif active_module == "classification":
             "likelihood": likelihood,
             "urgency": urgency
         })
+        _record_module_audit(
+            "classification",
+            action="RISK_SCORED",
+            target="rule_assessment",
+            status=result.get("band", "SUCCESS"),
+            details={"score": result.get("score")},
+        )
 
         st.metric(
             "Risk Score",
@@ -463,6 +570,13 @@ elif active_module == "prediction":
             result = engine.forecast(
                 values,
                 int(forecast_periods)
+            )
+            _record_module_audit(
+                "prediction",
+                action="FORECAST_GENERATED",
+                target="time_series",
+                status="SUCCESS",
+                details={"points": len(values), "periods": int(forecast_periods)},
             )
 
             st.subheader("Forecast Results")
@@ -538,6 +652,13 @@ elif active_module == "workflow":
                     initial_input,
                     steps
                 )
+            _record_module_audit(
+                "workflow",
+                action="WORKFLOW_EXECUTED",
+                target="custom_workflow",
+                status="SUCCESS",
+                details={"steps": len(steps)},
+            )
 
             st.subheader("Workflow Execution Result")
 
@@ -594,6 +715,14 @@ elif active_module == "code":
             else:
                 st.warning("Please upload or enter Python code.")
                 st.stop()
+
+            _record_module_audit(
+                "code",
+                action="CODE_ANALYZED",
+                target=uploaded_file.name if uploaded_file else "pasted_snippet",
+                status="ERROR" if "error" in result else "SUCCESS",
+                details={"functions": len(result.get("functions", [])), "classes": len(result.get("classes", []))},
+            )
 
             st.subheader("Code Analysis Result")
 

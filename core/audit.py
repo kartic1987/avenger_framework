@@ -59,3 +59,67 @@ class AuditLogger:
 
     def to_dicts(self) -> list[dict[str, Any]]:
         return [e.to_dict() for e in self.events]
+
+
+_MODULE_LOG_ALIASES: dict[str, tuple[str, ...]] = {
+    "loan": ("loan", "loan_processing"),
+}
+
+
+def _default_audit_dir() -> Path:
+    from core.config import DATA_DIR
+    log_dir = DATA_DIR / "audit_logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    return log_dir
+
+
+def read_audit_events(
+    module: str | None = None,
+    log_dir: Path | None = None,
+) -> list[dict[str, Any]]:
+    """Read persisted JSONL audit events for one module (or all modules), newest first."""
+    base_dir = log_dir or _default_audit_dir()
+    if not base_dir.is_dir():
+        return []
+
+    if module:
+        names = _MODULE_LOG_ALIASES.get(module, (module,))
+        paths = [base_dir / f"{name}.jsonl" for name in names if (base_dir / f"{name}.jsonl").is_file()]
+    else:
+        paths = sorted(base_dir.glob("*.jsonl"))
+
+    events: list[dict[str, Any]] = []
+    for path in paths:
+        for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                events.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+
+    events.sort(key=lambda item: item.get("timestamp_utc", ""), reverse=True)
+    return events
+
+
+def clear_audit_events(
+    module: str | None = None,
+    log_dir: Path | None = None,
+) -> int:
+    """Delete persisted JSONL audit log files for one module or all modules."""
+    base_dir = log_dir or _default_audit_dir()
+    if not base_dir.is_dir():
+        return 0
+
+    if module:
+        names = _MODULE_LOG_ALIASES.get(module, (module,))
+        paths = [base_dir / f"{name}.jsonl" for name in names if (base_dir / f"{name}.jsonl").is_file()]
+    else:
+        paths = sorted(base_dir.glob("*.jsonl"))
+
+    removed = 0
+    for path in paths:
+        path.unlink(missing_ok=True)
+        removed += 1
+    return removed
