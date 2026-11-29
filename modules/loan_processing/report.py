@@ -120,6 +120,7 @@ def re_evaluate_loan_assessment(
         salary_fields,
         loaded_rules,
         credit_score=credit_score,
+        applicant_dob=merged_all.get("date_of_birth"),
     )
     if audit_logger is not None:
         audit_logger.record(
@@ -143,6 +144,32 @@ def re_evaluate_loan_assessment(
     )
 
 
+def _extract_uploaded_documents(
+    uploaded_files,
+    use_gemini: bool,
+    actor_role: str,
+    audit_logger: AuditLogger,
+    progress_callback: Callable[[int, int, str], None] | None = None,
+) -> list[ExtractedDocument]:
+    documents: list[ExtractedDocument] = []
+    total = len(uploaded_files)
+    for idx, uploaded_file in enumerate(uploaded_files, start=1):
+        if progress_callback:
+            progress_callback(idx - 1, total, f"Extracting {uploaded_file.name} ({idx}/{total})...")
+        doc = process_uploaded_file(uploaded_file, use_gemini=use_gemini)
+        documents.append(doc)
+        audit_logger.record(
+            action="DOCUMENT_EXTRACTED",
+            actor_role=actor_role,
+            target=uploaded_file.name,
+            status=doc.document_type,
+            details={"method": doc.extraction_method, "warnings": len(doc.warnings)},
+        )
+        if progress_callback:
+            progress_callback(idx, total, f"Processed {uploaded_file.name} ({idx}/{total})")
+    return documents
+
+
 def process_and_validate_loan_documents(
     uploaded_files,
     use_gemini: bool = True,
@@ -157,23 +184,13 @@ def process_and_validate_loan_documents(
         raise ValueError("Please upload at least one loan document.")
 
     logger = audit_logger or AuditLogger(module="loan_processing")
-    documents: list[ExtractedDocument] = []
-    total = len(uploaded_files)
-
-    for idx, uploaded_file in enumerate(uploaded_files, start=1):
-        if progress_callback:
-            progress_callback(idx - 1, total, f"Extracting {uploaded_file.name} ({idx}/{total})...")
-        doc = process_uploaded_file(uploaded_file, use_gemini=use_gemini)
-        documents.append(doc)
-        logger.record(
-            action="DOCUMENT_EXTRACTED",
-            actor_role=actor_role,
-            target=uploaded_file.name,
-            status=doc.document_type,
-            details={"method": doc.extraction_method, "warnings": len(doc.warnings)},
-        )
-        if progress_callback:
-            progress_callback(idx, total, f"Processed {uploaded_file.name} ({idx}/{total})")
+    documents = _extract_uploaded_documents(
+        uploaded_files,
+        use_gemini=use_gemini,
+        actor_role=actor_role,
+        audit_logger=logger,
+        progress_callback=progress_callback,
+    )
 
     return re_evaluate_loan_assessment(
         documents=documents,
@@ -182,6 +199,79 @@ def process_and_validate_loan_documents(
         actor_role=actor_role,
         audit_logger=logger,
     )
+
+
+def _merge_resubmitted_documents(
+    prior_documents: list[dict[str, Any] | ExtractedDocument],
+    new_documents: list[ExtractedDocument],
+) -> list[ExtractedDocument]:
+    """Merge newly uploaded docs into prior docs, replacing by filename or unique document_type."""
+    merged = [_coerce_extracted_doc(d) for d in prior_documents]
+    for new_doc in new_documents:
+        replaced = False
+        for i, existing in enumerate(merged):
+            if existing.filename == new_doc.filename:
+                merged[i] = new_doc
+                replaced = True
+                break
+        if not replaced and new_doc.document_type != "UNKNOWN":
+            type_indices = [
+                i for i, existing in enumerate(merged)
+                if existing.document_type == new_doc.document_type
+            ]
+            if len(type_indices) == 1:
+                merged[type_indices[0]] = new_doc
+                replaced = True
+        if not replaced:
+            merged.append(new_doc)
+    return merged
+
+
+def resubmit_loan_documents(
+    prior_report: dict[str, Any],
+    uploaded_files=None,
+    applicant_note: str = "",
+    use_gemini: bool = True,
+    rules: dict | None = None,
+    progress_callback: Callable[[int, int, str], None] | None = None,
+    run_banking_api_checks: bool = True,
+    actor_role: str = "Applicant",
+    audit_logger: AuditLogger | None = None,
+) -> dict[str, Any]:
+    """Resubmit an application with optional new/updated files and re-validate the entire document set."""
+    logger = audit_logger or AuditLogger(module="loan_processing")
+    prior_docs = prior_report.get("documents", [])
+
+    if uploaded_files:
+        new_docs = _extract_uploaded_documents(
+            uploaded_files,
+            use_gemini=use_gemini,
+            actor_role=actor_role,
+            audit_logger=logger,
+            progress_callback=progress_callback,
+        )
+        merged_docs = _merge_resubmitted_documents(prior_docs, new_docs)
+    else:
+        merged_docs = [_coerce_extracted_doc(d) for d in prior_docs]
+
+    if applicant_note.strip():
+        logger.record(
+            action="APPLICANT_COMMENT_RESUBMISSION",
+            actor_role=actor_role,
+            target=f"{len(merged_docs)} document(s)",
+            status="PENDING_VERIFICATION",
+            details={"comment": applicant_note.strip()},
+        )
+
+    re_evaluated = re_evaluate_loan_assessment(
+        documents=merged_docs,
+        rules=rules,
+        run_banking_api_checks=run_banking_api_checks,
+        actor_role=actor_role,
+        audit_logger=logger,
+    )
+    re_evaluated["audit_trail"] = list(prior_report.get("audit_trail", [])) + re_evaluated.get("audit_trail", [])
+    return re_evaluated
 
 
 def report_json(report: dict[str, Any], mask_pii: bool = False) -> str:

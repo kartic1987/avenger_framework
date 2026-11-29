@@ -5,5 +5,7 @@ __pycache__/
 data/uploads/*
 data/ocr_cache/*
 data/audit_logs/*
+data/policies/*
+data/loan_queue/*
 data/knowledge/index.json
 .DS_Store

@@ -20,11 +20,13 @@ def parse_ocr_text(text):
         kind = "LOAN_APPLICATION"
     elif "SALARY" in upper or "PAYSLIP" in upper or "PAY SLIP" in upper:
         kind = "SALARY_SLIP"
+    elif "BANK STATEMENT" in upper or "ACCOUNT STATEMENT" in upper:
+        kind = "BANK_STATEMENT"
     elif "AADHAAR" in upper or "AADHAR" in upper:
         kind = "AADHAAR"
     elif re.search(r"\bPAN\b", upper) and re.search(r"[A-Z]{5}[0-9]{4}[A-Z]", upper):
         kind = "PAN"
-    elif "VOTER" in upper or "EPIC" in upper:
+    elif "VOTER" in upper or "EPIC" in upper or "ELECTION COMMISSION" in upper:
         kind = "VOTER_ID"
     else:
         kind = "UNKNOWN"
@@ -43,6 +45,7 @@ def parse_ocr_text(text):
         "gross_monthly_salary": _amount(r"Gross(?:\s+Monthly)?\s+Salary\s*[:\-]\s*₹?\s*([0-9,]+(?:\.[0-9]{1,2})?)", text),
         "net_monthly_salary": _amount(r"Net(?:\s+Monthly)?\s+Salary\s*[:\-]\s*₹?\s*([0-9,]+(?:\.[0-9]{1,2})?)", text),
         "monthly_deductions": _amount(r"(?:Monthly\s+)?Deductions?\s*[:\-]\s*₹?\s*([0-9,]+(?:\.[0-9]{1,2})?)", text),
+        "average_monthly_balance": _amount(r"Average\s+(?:Monthly\s+)?Balance\s*[:\-]\s*₹?\s*([0-9,]+(?:\.[0-9]{1,2})?)", text),
         "existing_emi": _amount(r"Existing\s+EMI\s*[:\-]\s*₹?\s*([0-9,]+(?:\.[0-9]{1,2})?)", text),
         "requested_loan_amount": _amount(r"(?:Requested\s+Loan\s+Amount|Loan\s+Amount)\s*[:\-]\s*₹?\s*([0-9,]+(?:\.[0-9]{1,2})?)", text),
         "requested_tenure_months": _amount(r"(?:Requested\s+)?Tenure(?:\s+Months?)?\s*[:\-]\s*([0-9]+)", text),

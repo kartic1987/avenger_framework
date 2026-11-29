@@ -8,6 +8,7 @@ from .report import (
     process_and_validate_loan_documents,
     re_evaluate_loan_assessment,
     report_json,
+    resubmit_loan_documents,
 )
 from .validators import (
     check_document_completeness,
@@ -29,6 +30,7 @@ __all__ = [
     "process_uploaded_file",
     "re_evaluate_loan_assessment",
     "report_json",
+    "resubmit_loan_documents",
     "run_banking_checks",
     "validate_document_fields",
     "verify_identity",
