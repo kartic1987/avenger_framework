@@ -1,0 +1,29 @@
+# Legacy Doc Studio — AI-Assisted Legacy Codebase Documentation Generator
+
+A standalone Streamlit application under `avenger_framework` built for IT services teams maintaining heterogeneous legacy codebases (**Java**, **COBOL**, **PL/SQL**, Python, JS/TS, SQL).
+
+## Key Features
+- **3-Way Repository Ingestion:**
+  1. **GitHub Repository URL** (`git clone` + live commit timeline, with automatic ZIP archive fallback)
+  2. **Entire Codebase ZIP Upload** (Zip-Slip protected extraction, automatic root folder stripping, binary/build filtering)
+  3. **Built-in Multi-Language Demo Repo** (Java + COBOL + Copybooks + Oracle PL/SQL + partial legacy docs + commit log)
+- **Multi-Language Structural Parsing & Dependency Graph:**
+  - Extracts classes, methods, COBOL `PROGRAM-ID`/`COPY`/`CALL`/`PROCEDURE` paragraphs, PL/SQL packages/procedures/cursors/triggers, and SQL table operations.
+  - Builds interactive **Apache ECharts** force-directed dependency graphs (`on_select` node impact analysis) and **Mermaid** architecture & execution sequence diagrams.
+- **Role-Based Technical Documentation & Export:**
+  - Tailored perspectives for **Developer**, **Project Manager**, **QA Team**, and **Client Representative**.
+  - Export complete documentation packages to **Markdown (`.md`)**, **PDF (`.pdf`)**, and **JSON**.
+- **Client Confidentiality & Governance:**
+  - Automatically redacts hardcoded DB credentials, API tokens, and PII patterns before previews and LLM prompts.
+  - Persists workspaces, audit logs (`legacy_doc_studio`), and developer feedback (`thumbs` + notes).
+- **Interactive Search & Grounded AI Q&A:**
+  - Symbol/line search plus conversational Q&A backed by Gemini (`LLMClient`) with deterministic offline structural grounding fallback.
+
+## Running Locally
+From `d:\ai_workspace\avenger_framework\legacy_doc_studio`:
+
+```powershell
+..\.venv\Scripts\python.exe -m streamlit run streamlit_app.py --server.port 8502
+```
+
+Or double-click `run.bat`.
