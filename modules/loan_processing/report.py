@@ -72,26 +72,97 @@ def _coerce_extracted_doc(item: ExtractedDocument | dict[str, Any]) -> Extracted
     )
 
 
+def _upsert_online_loan_application_doc(
+    doc_objects: list[ExtractedDocument],
+    loan_terms_override: dict[str, Any] | None,
+) -> list[ExtractedDocument]:
+    """Treat submitted loan amount, rate, and tenure as a LOAN_APPLICATION when no file was uploaded."""
+    if not loan_terms_override:
+        return doc_objects
+
+    req_amt = loan_terms_override.get("requested_loan_amount")
+    req_ten = loan_terms_override.get("requested_tenure_months")
+    if req_amt is None or req_ten is None:
+        return doc_objects
+
+    app_fields_payload = {
+        "requested_loan_amount": float(req_amt),
+        "requested_tenure_months": int(req_ten),
+    }
+
+    updated: list[ExtractedDocument] = []
+    has_loan_app = False
+    for doc in doc_objects:
+        if doc.document_type == "LOAN_APPLICATION":
+            has_loan_app = True
+            if doc.filename == "Online Loan Application Form":
+                merged_fields = {**(doc.fields or {}), **app_fields_payload}
+                updated.append(
+                    ExtractedDocument(
+                        filename=doc.filename,
+                        document_type=doc.document_type,
+                        fields=merged_fields,
+                        extraction_method=doc.extraction_method,
+                        warnings=list(doc.warnings or []),
+                    )
+                )
+            else:
+                updated.append(doc)
+        else:
+            updated.append(doc)
+
+    if not has_loan_app:
+        updated.append(
+            ExtractedDocument(
+                filename="Online Loan Application Form",
+                document_type="LOAN_APPLICATION",
+                fields=app_fields_payload,
+                extraction_method="Online Application Form",
+                warnings=[],
+            )
+        )
+    return updated
+
+
 def re_evaluate_loan_assessment(
     documents,
     rules: dict | None = None,
     run_banking_api_checks: bool = True,
     actor_role: str = "Underwriter",
     audit_logger: AuditLogger | None = None,
+    loan_terms_override: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Re-run validation, banking API checks, and eligibility after extraction or interactive edits."""
-    loaded_rules = rules or load_rules()
+    loaded_rules = dict(rules or load_rules())
+    if loan_terms_override:
+        if loan_terms_override.get("annual_interest_rate_percent") is not None:
+            loaded_rules["default_annual_interest_rate_percent"] = float(
+                loan_terms_override["annual_interest_rate_percent"]
+            )
+        if loan_terms_override.get("processing_fee_percent") is not None:
+            loaded_rules["processing_fee_percent"] = float(
+                loan_terms_override["processing_fee_percent"]
+            )
+
     required_types = loaded_rules.get(
         "required_document_types",
         ["PAN", "AADHAAR", "SALARY_SLIP", "LOAN_APPLICATION"],
     )
-    doc_objects = [_coerce_extracted_doc(d) for d in documents]
+    doc_objects = _upsert_online_loan_application_doc(
+        [_coerce_extracted_doc(d) for d in documents],
+        loan_terms_override,
+    )
 
     issues = compare_documents(doc_objects) + validate_document_fields(doc_objects)
     missing_documents = check_document_completeness(doc_objects, required_types)
 
     merged_all = _merge_fields_by_priority(doc_objects, ("LOAN_APPLICATION", "PAN", "AADHAAR", "SALARY_SLIP"))
     application_fields = _merge_fields_by_priority(doc_objects, ("LOAN_APPLICATION",))
+    if loan_terms_override:
+        if loan_terms_override.get("requested_loan_amount") is not None:
+            application_fields["requested_loan_amount"] = float(loan_terms_override["requested_loan_amount"])
+        if loan_terms_override.get("requested_tenure_months") is not None:
+            application_fields["requested_tenure_months"] = int(loan_terms_override["requested_tenure_months"])
     salary_fields = _merge_fields_by_priority(doc_objects, ("SALARY_SLIP",))
 
     banking_checks: dict[str, Any] = {}
@@ -178,6 +249,7 @@ def process_and_validate_loan_documents(
     run_banking_api_checks: bool = True,
     actor_role: str = "Loan Officer",
     audit_logger: AuditLogger | None = None,
+    loan_terms_override: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Process multiple uploaded loan documents and return a full validation assessment."""
     if not uploaded_files:
@@ -198,6 +270,7 @@ def process_and_validate_loan_documents(
         run_banking_api_checks=run_banking_api_checks,
         actor_role=actor_role,
         audit_logger=logger,
+        loan_terms_override=loan_terms_override,
     )
 
 
@@ -237,6 +310,7 @@ def resubmit_loan_documents(
     run_banking_api_checks: bool = True,
     actor_role: str = "Applicant",
     audit_logger: AuditLogger | None = None,
+    loan_terms_override: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Resubmit an application with optional new/updated files and re-validate the entire document set."""
     logger = audit_logger or AuditLogger(module="loan_processing")
@@ -269,6 +343,7 @@ def resubmit_loan_documents(
         run_banking_api_checks=run_banking_api_checks,
         actor_role=actor_role,
         audit_logger=logger,
+        loan_terms_override=loan_terms_override,
     )
     re_evaluated["audit_trail"] = list(prior_report.get("audit_trail", [])) + re_evaluated.get("audit_trail", [])
     return re_evaluated

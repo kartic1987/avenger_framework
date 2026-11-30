@@ -346,6 +346,186 @@ class LoanProcessingTests(unittest.TestCase):
         self.assertTrue(doc["fields"].get("ocr_text"))
         self.assertEqual(doc["fields"].get("pan_number"), "ABCDE1234F")
 
+    def test_review_workflow_ui_editability_and_status_styles(self):
+        from core.review_workflow_ui import (
+            DEFAULT_STATUS_STYLES,
+            is_record_editable,
+            status_badge_label,
+        )
+
+        self.assertTrue(is_record_editable(None))
+        self.assertTrue(is_record_editable({"status": "RETURNED_FOR_REPROCESSING"}))
+        self.assertFalse(is_record_editable({"status": "PENDING_VERIFICATION"}))
+        self.assertFalse(is_record_editable({"status": "APPROVED"}))
+        self.assertFalse(is_record_editable({"status": "REJECTED"}))
+
+        self.assertEqual(DEFAULT_STATUS_STYLES["APPROVED"][1], "#16a34a")
+        self.assertEqual(DEFAULT_STATUS_STYLES["REJECTED"][1], "#dc2626")
+        self.assertEqual(DEFAULT_STATUS_STYLES["RETURNED_FOR_REPROCESSING"][1], "#d97706")
+        self.assertEqual(DEFAULT_STATUS_STYLES["PENDING_VERIFICATION"][1], "#2563eb")
+        self.assertEqual(status_badge_label("APPROVED"), "Approved")
+        self.assertEqual(status_badge_label("REJECTED"), "Rejected")
+        self.assertEqual(status_badge_label("RETURNED_FOR_REPROCESSING"), "Returned For Clarification")
+
+    def test_loan_quote_and_proposed_counter_offer_queue_flow(self):
+        from modules.loan_processing import calculate_loan_quote
+
+        quote = calculate_loan_quote(
+            loan_amount_inr=600000,
+            tenure_months=36,
+            annual_interest_rate_percent=12.0,
+            processing_fee_percent=1.5,
+        )
+        self.assertEqual(quote["loan_amount_inr"], 600000.0)
+        self.assertEqual(quote["tenure_months"], 36)
+        self.assertEqual(quote["processing_fee_inr"], 9000.0)
+        self.assertAlmostEqual(quote["monthly_emi_inr"], 19928.59, places=1)
+        self.assertEqual(quote["net_disbursal_inr"], 591000.0)
+
+        uploads = [
+            _DummyUpload("pan.pdf", _make_text_pdf(["PAN CARD", "Name: PRIYA NAIR", "DOB: 1991-04-12", "PAN: ABCDE1234F"])),
+            _DummyUpload("aadhaar.pdf", _make_text_pdf(["AADHAAR", "Name: PRIYA NAIR", "DOB: 1991-04-12", "Aadhaar: XXXX XXXX 4321"])),
+            _DummyUpload("salary.pdf", _make_text_pdf(["SALARY SLIP", "Employee Name: PRIYA NAIR", "Net Monthly Salary: 90000"])),
+            _DummyUpload("app.pdf", _make_text_pdf(["LOAN APPLICATION", "Applicant Name: PRIYA NAIR", "PAN: ABCDE1234F"])),
+        ]
+        terms_override = {
+            "requested_loan_amount": 600000.0,
+            "requested_tenure_months": 36,
+            "annual_interest_rate_percent": 12.0,
+            "processing_fee_percent": 1.5,
+        }
+        report = process_and_validate_loan_documents(
+            uploads,
+            use_gemini=False,
+            loan_terms_override=terms_override,
+        )
+        self.assertEqual(report["eligibility"]["requested_loan_amount_inr"], 600000.0)
+        self.assertEqual(report["eligibility"]["requested_tenure_months"], 36)
+        self.assertEqual(report["eligibility"]["estimated_processing_fee_inr"], 9000.0)
+
+        with tempfile.TemporaryDirectory() as td:
+            qdir = Path(td) / "queue"
+            queued = submit_application(
+                report=report,
+                requested_terms=quote,
+                base_dir=qdir,
+            )
+            self.assertEqual(queued["requested_terms"]["loan_amount_inr"], 600000.0)
+            self.assertIsNone(queued["proposed_terms"])
+
+            counter_quote = calculate_loan_quote(
+                loan_amount_inr=500000,
+                tenure_months=48,
+                annual_interest_rate_percent=10.5,
+                processing_fee_percent=1.5,
+            )
+            returned = update_application_decision(
+                queued["application_id"],
+                "RETURNED_FOR_REPROCESSING",
+                officer_comment="Offering lower rate on 500k over 48 months.",
+                proposed_terms=counter_quote,
+                base_dir=qdir,
+            )
+            self.assertEqual(returned["proposed_terms"]["loan_amount_inr"], 500000.0)
+            self.assertEqual(returned["proposed_terms"]["tenure_months"], 48)
+            self.assertEqual(returned["proposed_terms"]["interest_rate_percent"], 10.5)
+
+            resub_report = resubmit_loan_documents(
+                prior_report=returned["report"],
+                applicant_note="Accepted officer offer.",
+                use_gemini=False,
+                loan_terms_override={
+                    "requested_loan_amount": 500000.0,
+                    "requested_tenure_months": 48,
+                    "annual_interest_rate_percent": 10.5,
+                    "processing_fee_percent": 1.5,
+                },
+            )
+            resubmitted = submit_application(
+                report=resub_report,
+                applicant_note="Accepted officer offer.",
+                application_id=queued["application_id"],
+                requested_terms=counter_quote,
+                base_dir=qdir,
+            )
+            self.assertEqual(resubmitted["status"], "PENDING_VERIFICATION")
+            self.assertEqual(resubmitted["officer_comment"], "")
+            self.assertEqual(resubmitted["requested_terms"]["loan_amount_inr"], 500000.0)
+
+    def test_suggest_proposed_terms_by_credit_score_and_income(self):
+        from modules.loan_processing import calculate_loan_quote, suggest_proposed_terms
+
+        rules = load_rules()
+        req = calculate_loan_quote(600000, 36, 11.5, 1.0)
+        elig_ok = {"monthly_net_income_inr": 95000.0, "existing_emi_inr": 0.0}
+
+        # Standard score & sufficient FOIR -> Proposed equals Requested
+        same_prop = suggest_proposed_terms(req, elig_ok, rules, credit_score=715, delinquencies_12m=0)
+        self.assertEqual(same_prop["loan_amount_inr"], 600000.0)
+        self.assertEqual(same_prop["tenure_months"], 36)
+        self.assertEqual(same_prop["interest_rate_percent"], 11.5)
+
+        # Excellent score (>=780) -> Preferential rate discount
+        disc_prop = suggest_proposed_terms(req, elig_ok, rules, credit_score=790, delinquencies_12m=0)
+        self.assertEqual(disc_prop["loan_amount_inr"], 600000.0)
+        self.assertEqual(disc_prop["interest_rate_percent"], 11.0)
+
+        # Low income & low credit score -> Higher rate + extended tenure / capped loan within FOIR
+        constrained_req = calculate_loan_quote(1200000, 24, 11.5, 1.0)
+        elig_tight = {"monthly_net_income_inr": 45000.0, "existing_emi_inr": 5000.0}
+        tight_prop = suggest_proposed_terms(constrained_req, elig_tight, rules, credit_score=600, delinquencies_12m=1)
+        self.assertGreater(tight_prop["interest_rate_percent"], 11.5)
+        self.assertGreater(tight_prop["tenure_months"], 24)
+        self.assertLess(tight_prop["loan_amount_inr"], 1200000.0)
+        self.assertLessEqual(tight_prop["foir_percent"], rules["maximum_foir_percent"] + 0.1)
+
+    def test_outside_configured_limits_reasons_and_adjusted_within_limits(self):
+        from modules.loan_processing import (
+            assess_eligibility,
+            assess_proposed_terms,
+            calculate_loan_quote,
+            suggest_proposed_terms,
+        )
+
+        rules = load_rules()
+        # Requested tenure 24 months triggers FOIR > 50% on 75,000 income
+        req_elig = assess_eligibility(
+            application_fields={"requested_loan_amount": 1000000, "requested_tenure_months": 24, "existing_emi": 5000},
+            salary_fields={"net_monthly_salary": 75000},
+            rules=rules,
+            credit_score=710,
+        )
+        self.assertEqual(req_elig["status"], "OUTSIDE_CONFIGURED_LIMITS")
+        self.assertTrue(any("FOIR" in r for r in req_elig["failure_reasons"]))
+
+        req_quote = calculate_loan_quote(1000000, 24, rules["default_annual_interest_rate_percent"], 0.0)
+        adjusted_quote = suggest_proposed_terms(req_quote, req_elig, rules, credit_score=710, delinquencies_12m=0)
+        adj_elig = assess_proposed_terms(adjusted_quote, req_elig, rules, credit_score=710)
+        self.assertEqual(adj_elig["status"], "WITHIN_CONFIGURED_LIMITS")
+        self.assertEqual(adj_elig["failure_reasons"], [])
+
+    def test_online_loan_terms_satisfy_required_loan_application_document(self):
+        # Upload PAN, Aadhaar, and Salary Slip WITHOUT a separate LOAN_APPLICATION file
+        uploads = [
+            _DummyUpload("pan.pdf", _make_text_pdf(["PAN CARD", "Name: ANITA RAO", "DOB: 1990-07-20", "PAN: ABCDE1234F"])),
+            _DummyUpload("aadhaar.pdf", _make_text_pdf(["AADHAAR", "Name: ANITA RAO", "DOB: 1990-07-20", "Aadhaar: XXXX XXXX 4321"])),
+            _DummyUpload("salary.pdf", _make_text_pdf(["SALARY SLIP", "Employee Name: ANITA RAO", "Net Monthly Salary: 90000"])),
+        ]
+        terms_override = {
+            "requested_loan_amount": 500000.0,
+            "requested_tenure_months": 36,
+            "annual_interest_rate_percent": 11.5,
+            "processing_fee_percent": 1.0,
+        }
+        report = process_and_validate_loan_documents(
+            uploads,
+            use_gemini=False,
+            loan_terms_override=terms_override,
+        )
+        self.assertEqual(report["missing_documents"], [])
+        self.assertIn("LOAN_APPLICATION", {d["document_type"] for d in report["documents"]})
+        self.assertEqual(report["eligibility"]["status"], "WITHIN_CONFIGURED_LIMITS")
+
 
 if __name__ == "__main__":
     unittest.main()

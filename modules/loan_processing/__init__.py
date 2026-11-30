@@ -1,4 +1,10 @@
-from .eligibility import assess_eligibility, load_rules
+from .eligibility import (
+    assess_eligibility,
+    assess_proposed_terms,
+    calculate_loan_quote,
+    load_rules,
+    suggest_proposed_terms,
+)
 from .extractor import process_uploaded_file
 from .integrations import fetch_credit_bureau_score, run_banking_checks, verify_identity
 from .models import ExtractedDocument, ValidationIssue
@@ -20,7 +26,9 @@ __all__ = [
     "ExtractedDocument",
     "ValidationIssue",
     "assess_eligibility",
+    "assess_proposed_terms",
     "build_assessment",
+    "calculate_loan_quote",
     "check_document_completeness",
     "compare_documents",
     "fetch_credit_bureau_score",
@@ -32,6 +40,7 @@ __all__ = [
     "report_json",
     "resubmit_loan_documents",
     "run_banking_checks",
+    "suggest_proposed_terms",
     "validate_document_fields",
     "verify_identity",
 ]
