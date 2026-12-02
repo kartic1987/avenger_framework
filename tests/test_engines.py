@@ -50,5 +50,40 @@ class EngineTests(unittest.TestCase):
             self.assertEqual(removed, 2)
             self.assertEqual(read_audit_events(module=None, log_dir=log_dir), [])
 
+    def test_core_vector_db_cross_module_search(self):
+        from core.application_queue import search_applications, submit_application
+        from core.policy_store import save_policy, search_policies
+        from core.vector_db import get_collection_stats, release_chroma_client
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            cdir = Path(td) / "core_chroma"
+            save_policy(
+                bank_name="HDFC",
+                product_name="Salary Personal Loan",
+                filename="hdfc.pdf",
+                rules={"minimum_net_monthly_income": 30000, "maximum_foir_percent": 50},
+                summary="Zero prepayment penalty for salaried applicants.",
+                base_dir=cdir,
+            )
+            pol_hits = search_policies("salaried zero prepayment", base_dir=cdir)
+            self.assertEqual(len(pol_hits), 1)
+            self.assertEqual(pol_hits[0]["bank_name"], "HDFC")
+
+            submit_application(
+                report={
+                    "documents": [{"filename": "pan.pdf", "document_type": "PAN", "fields": {"name": "KAVITA MENON"}}],
+                    "eligibility": {"status": "WITHIN_CONFIGURED_LIMITS", "requested_loan_amount_inr": 400000},
+                },
+                policy_info={"bank_name": "HDFC", "product_name": "Salary Personal Loan"},
+                base_dir=cdir,
+            )
+            app_hits = search_applications("KAVITA MENON HDFC", base_dir=cdir)
+            self.assertEqual(len(app_hits), 1)
+            self.assertEqual(app_hits[0]["applicant_name"], "KAVITA MENON")
+
+            stats = get_collection_stats(base_dir=cdir)
+            self.assertGreaterEqual(stats["total_records"], 2)
+            release_chroma_client(cdir)
+
 if __name__ == "__main__":
     unittest.main()

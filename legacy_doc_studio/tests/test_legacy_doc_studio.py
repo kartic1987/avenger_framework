@@ -22,7 +22,16 @@ from src.ingestion import (
     safe_extract_zip_bytes,
 )
 from src.parsers import build_dependency_graph, parse_source_file, redact_sensitive_code
-from src.storage import list_feedback, list_workspaces, load_workspace, record_feedback, save_workspace
+from src.storage import (
+    delete_workspace,
+    list_feedback,
+    list_workspaces,
+    load_workspace,
+    record_feedback,
+    release_chroma_client,
+    save_workspace,
+)
+from src.vector_store import get_vectordb_stats, query_chunks_semantic
 
 
 def _make_zip_bytes(entries: dict[str, str]) -> bytes:
@@ -125,17 +134,50 @@ class LegacyDocStudioTests(unittest.TestCase):
         self.assertTrue(qa["citations"])
         self.assertIn("PKG_SETTLEMENT", qa["answer"])
 
-        with tempfile.TemporaryDirectory() as td:
-            wdir = Path(td) / "ws"
-            saved = save_workspace(bundle, base_dir=wdir)
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            wdir = Path(td) / "chroma"
+            saved = save_workspace(bundle, base_dir=wdir, prefer_gemini_embeddings=False)
             self.assertEqual(len(list_workspaces(base_dir=wdir)), 1)
             loaded = load_workspace(saved["workspace_id"], base_dir=wdir)
             self.assertEqual(loaded["repo_name"], bundle["repo_name"])
+            self.assertGreater(loaded["metrics"]["vectordb_chunks"], 0)
+            self.assertEqual(loaded["embedding_backend"], "local-hash-384")
+
+            stats = get_vectordb_stats(base_dir=wdir)
+            self.assertEqual(stats["workspace_count"], 1)
+            self.assertEqual(stats["chunk_count"], loaded["metrics"]["vectordb_chunks"])
+
+            sem_hits = query_chunks_semantic(
+                workspace_id=saved["workspace_id"],
+                query="late fee overdue penalty calculation",
+                prefer_gemini_embeddings=False,
+                base_dir=wdir,
+            )
+            self.assertTrue(sem_hits)
+            self.assertTrue(any("BILLCALC" in (h["metadata"].get("path", "")) for h in sem_hits))
+
+            hybrid_hits = search_codebase(loaded, "overdue penalty", base_dir=wdir)
+            self.assertTrue(hybrid_hits)
+            self.assertTrue(any(h.get("semantic_similarity", 0) > 0 for h in hybrid_hits))
+
+            vdb_qa = answer_codebase_question(
+                loaded,
+                "Which module calculates overdue penalty fees?",
+                use_ai=False,
+                base_dir=wdir,
+            )
+            self.assertIn("ChromaDB", vdb_qa["mode"])
+            self.assertTrue(vdb_qa["citations"])
 
             record_feedback(saved["workspace_id"], "cobol/BILLCALC.cbl", rating=1, comment="Clear breakdown", base_dir=wdir)
             fbs = list_feedback(saved["workspace_id"], base_dir=wdir)
             self.assertEqual(len(fbs), 1)
             self.assertEqual(fbs[0]["rating"], 1)
+
+            self.assertTrue(delete_workspace(saved["workspace_id"], base_dir=wdir))
+            self.assertEqual(get_vectordb_stats(base_dir=wdir)["workspace_count"], 0)
+            self.assertEqual(get_vectordb_stats(base_dir=wdir)["chunk_count"], 0)
+            release_chroma_client(wdir)
 
         md_txt = export_markdown_bundle(bundle, stakeholder_role="QA Team")
         self.assertIn("QA Team", md_txt)

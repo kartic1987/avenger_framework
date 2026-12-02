@@ -149,6 +149,11 @@ st.subheader(f"Repository snapshot: {bundle.get('repo_name')}", icon=":material/
 with st.container(horizontal=True):
     st.badge(bundle.get("source_type", "Repository"), icon=":material/source:", color="blue")
     st.badge(bundle.get("ai_mode", "Structural Analyzer"), icon=":material/auto_awesome:", color="violet")
+    st.badge(
+        f"ChromaDB: {metrics.get('vectordb_chunks', 0)} chunks ({metrics.get('embedding_backend', 'local-hash-384')})",
+        icon=":material/database:",
+        color="blue",
+    )
     st.badge(f"Secrets masked: {metrics.get('redacted_secrets_count', 0)}", icon=":material/shield_lock:", color="green")
     st.badge(f"Feedback: {sat_display}", icon=":material/thumb_up:", color="orange")
 

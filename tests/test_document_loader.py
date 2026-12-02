@@ -72,13 +72,15 @@ class DocumentLoaderAndLargeDocTests(unittest.TestCase):
         self.assertIn("2026", normalized)
         self.assertTrue(events)
 
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
             with patch("core.document_loader._get_ocr_cache_dir", return_value=Path(tmpdir) / "ocr_cache"):
                 rag = RAGEngine(directory=Path(tmpdir), llm=_StubLLM())
                 chunk_count = rag.ingest("scanned.pdf", pdf_bytes)
                 self.assertGreaterEqual(chunk_count, 1)
                 hits = rag.retrieve("OFFLINE")
                 self.assertGreaterEqual(len(hits), 1)
+                from core.vector_db import release_chroma_client
+                release_chroma_client(Path(tmpdir) / "chroma_db")
 
     def test_pdf_page_range_helpers_and_cache(self):
         doc = pymupdf.open()

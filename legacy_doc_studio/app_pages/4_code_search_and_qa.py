@@ -105,7 +105,9 @@ elif mode == "Symbol & line search":
         st.caption(f"Found {len(hits)} matching file(s) for `{query}`.")
         for h in hits:
             with st.container(border=True):
-                st.markdown(f"**`{h['path']}`** · `{h['language']}` · {h['loc']} LoC")
+                sem_txt = f" · Semantic match: {h['semantic_similarity']}%" if h.get("semantic_similarity") else ""
+                range_txt = f" · Range: `{h['matched_range']}`" if h.get("matched_range") else ""
+                st.markdown(f"**`{h['path']}`** · `{h['language']}` · {h['loc']} LoC{sem_txt}{range_txt}")
                 st.write(h["summary"])
                 if h["symbols"]:
                     st.caption(f"Symbols: {', '.join(h['symbols'])}")

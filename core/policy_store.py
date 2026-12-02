@@ -8,6 +8,12 @@ import uuid
 
 from core.document_loader import extract_text
 from core.structured_extractor import clean_json_response
+from core.vector_db import (
+    COLLECTION_LOAN_POLICIES,
+    get_records,
+    query_semantic,
+    upsert_records,
+)
 
 POLICY_EXTRACTION_PROMPT = """
 You are a banking policy parser. Extract loan eligibility criteria and promotional offers
@@ -72,20 +78,6 @@ class PolicyRecord:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
-
-
-def _policies_dir(base_dir: Path | None = None) -> Path:
-    if base_dir is not None:
-        base_dir.mkdir(parents=True, exist_ok=True)
-        return base_dir
-    from core.config import DATA_DIR
-    pdir = DATA_DIR / "policies"
-    pdir.mkdir(parents=True, exist_ok=True)
-    return pdir
-
-
-def _policies_file(base_dir: Path | None = None) -> Path:
-    return _policies_dir(base_dir) / "policies.json"
 
 
 def _num_match(pattern: str, text: str) -> float | None:
@@ -210,11 +202,33 @@ def extract_policy_from_file(
     return fallback
 
 
+def _migrate_legacy_policies_once(base_dir: Path | None = None) -> None:
+    if base_dir is not None:
+        return
+    from core.config import DATA_DIR
+    legacy_file = DATA_DIR / "policies" / "policies.json"
+    if not legacy_file.is_file():
+        return
+    try:
+        items = json.loads(legacy_file.read_text(encoding="utf-8"))
+        if items:
+            _write_policies(items, base_dir=None)
+        legacy_file.unlink()
+    except Exception:
+        pass
+
+
 def list_policies(include_archived: bool = False, base_dir: Path | None = None) -> list[dict[str, Any]]:
-    path = _policies_file(base_dir)
-    if not path.is_file():
-        return []
-    items = json.loads(path.read_text(encoding="utf-8"))
+    _migrate_legacy_policies_once(base_dir)
+    res = get_records(COLLECTION_LOAN_POLICIES, include=["documents"], base_dir=base_dir)
+    items = []
+    for doc_txt in res.get("documents") or []:
+        if not doc_txt:
+            continue
+        try:
+            items.append(json.loads(doc_txt))
+        except Exception:
+            continue
     if not include_archived:
         items = [p for p in items if p.get("status") == "ACTIVE"]
     items.sort(key=lambda p: p.get("created_at_utc", ""), reverse=True)
@@ -222,8 +236,35 @@ def list_policies(include_archived: bool = False, base_dir: Path | None = None) 
 
 
 def _write_policies(items: list[dict[str, Any]], base_dir: Path | None = None) -> None:
-    path = _policies_file(base_dir)
-    path.write_text(json.dumps(items, indent=2, ensure_ascii=False), encoding="utf-8")
+    if not items:
+        return
+    ids = [str(p["policy_id"]) for p in items]
+    docs = [json.dumps(p, ensure_ascii=False, default=str) for p in items]
+    embed_srcs = [
+        f"{p.get('bank_name', '')} {p.get('product_name', '')} {p.get('summary', '')} "
+        f"{' '.join(p.get('offer_highlights') or [])}"
+        for p in items
+    ]
+    metas = [
+        {
+            "policy_id": str(p.get("policy_id", "")),
+            "bank_name": str(p.get("bank_name", "")),
+            "product_name": str(p.get("product_name", "")),
+            "version": int(p.get("version", 1)),
+            "status": str(p.get("status", "ACTIVE")),
+            "created_at_utc": str(p.get("created_at_utc", "")),
+        }
+        for p in items
+    ]
+    upsert_records(
+        COLLECTION_LOAN_POLICIES,
+        ids=ids,
+        documents=docs,
+        metadatas=metas,
+        texts_to_embed=embed_srcs,
+        prefer_gemini=False,
+        base_dir=base_dir,
+    )
 
 
 def save_policy(
@@ -237,9 +278,8 @@ def save_policy(
     raw_bytes: bytes | None = None,
     base_dir: Path | None = None,
 ) -> dict[str, Any]:
-    """Save a new active policy version (superseding earlier versions of the same bank+product)."""
-    pdir = _policies_dir(base_dir)
-    all_policies = list_policies(include_archived=True, base_dir=pdir)
+    """Save a new active policy version in ChromaDB (superseding earlier versions of the same bank+product)."""
+    all_policies = list_policies(include_archived=True, base_dir=base_dir)
 
     matching_versions = [
         p.get("version", 1)
@@ -258,12 +298,6 @@ def save_policy(
             p["status"] = "SUPERSEDED"
 
     policy_id = f"POL-{uuid.uuid4().hex[:8].upper()}"
-    if raw_bytes is not None:
-        docs_dir = pdir / "docs"
-        docs_dir.mkdir(parents=True, exist_ok=True)
-        safe_name = re.sub(r"[^a-zA-Z0-9._-]", "_", Path(filename).name)
-        (docs_dir / f"{policy_id}_{safe_name}").write_bytes(raw_bytes)
-
     record = PolicyRecord(
         policy_id=policy_id,
         bank_name=bank_name.strip() or "Bank Policy",
@@ -279,11 +313,17 @@ def save_policy(
     ).to_dict()
 
     all_policies.append(record)
-    _write_policies(all_policies, base_dir=pdir)
+    _write_policies(all_policies, base_dir=base_dir)
     return record
 
 
 def get_policy(policy_id: str, base_dir: Path | None = None) -> dict[str, Any] | None:
+    if not policy_id:
+        return None
+    res = get_records(COLLECTION_LOAN_POLICIES, ids=[policy_id], include=["documents"], base_dir=base_dir)
+    docs = res.get("documents") or []
+    if docs and docs[0]:
+        return json.loads(docs[0])
     for p in list_policies(include_archived=True, base_dir=base_dir):
         if p.get("policy_id") == policy_id:
             return p
@@ -291,13 +331,39 @@ def get_policy(policy_id: str, base_dir: Path | None = None) -> dict[str, Any] |
 
 
 def archive_policy(policy_id: str, base_dir: Path | None = None) -> bool:
-    pdir = _policies_dir(base_dir)
-    all_policies = list_policies(include_archived=True, base_dir=pdir)
+    all_policies = list_policies(include_archived=True, base_dir=base_dir)
     updated = False
     for p in all_policies:
         if p.get("policy_id") == policy_id:
             p["status"] = "ARCHIVED"
             updated = True
     if updated:
-        _write_policies(all_policies, base_dir=pdir)
+        _write_policies(all_policies, base_dir=base_dir)
     return updated
+
+
+def search_policies(
+    query: str,
+    top_k: int = 5,
+    include_archived: bool = False,
+    base_dir: Path | None = None,
+) -> list[dict[str, Any]]:
+    """Semantically search indexed bank loan policies in ChromaDB."""
+    _migrate_legacy_policies_once(base_dir)
+    where = None if include_archived else {"status": "ACTIVE"}
+    hits = query_semantic(
+        COLLECTION_LOAN_POLICIES,
+        query_text=query,
+        top_k=top_k,
+        where=where,
+        base_dir=base_dir,
+    )
+    results = []
+    for h in hits:
+        try:
+            pol = json.loads(h["text"])
+            pol["similarity"] = h["similarity"]
+            results.append(pol)
+        except Exception:
+            continue
+    return results

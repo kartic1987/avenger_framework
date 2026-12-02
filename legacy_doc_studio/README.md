@@ -16,8 +16,10 @@ A standalone Streamlit application under `avenger_framework` built for IT servic
 - **Client Confidentiality & Governance:**
   - Automatically redacts hardcoded DB credentials, API tokens, and PII patterns before previews and LLM prompts.
   - Persists workspaces, audit logs (`legacy_doc_studio`), and developer feedback (`thumbs` + notes).
+- **Local ChromaDB Vector Database (`chroma_db/`):**
+  - Stores workspace snapshots, semantic code & documentation chunks (384-d Gemini embeddings with deterministic local hash fallback), and stakeholder feedback in persistent local ChromaDB collections (`legacy_workspaces`, `legacy_code_chunks`, `legacy_feedback`).
 - **Interactive Search & Grounded AI Q&A:**
-  - Symbol/line search plus conversational Q&A backed by Gemini (`LLMClient`) with deterministic offline structural grounding fallback.
+  - Hybrid ChromaDB semantic + exact symbol/line search and conversational Q&A backed by Gemini (`LLMClient`) with offline structural grounding fallback.
 
 ## Running Locally
 From `d:\ai_workspace\avenger_framework\legacy_doc_studio`:

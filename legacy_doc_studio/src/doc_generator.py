@@ -11,6 +11,7 @@ if str(_PARENT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PARENT_ROOT))
 
 from core.llm import LLMClient
+from .vector_store import query_chunks_semantic
 
 STAKEHOLDER_ROLES = (
     "Developer",
@@ -381,11 +382,42 @@ def search_codebase(
     bundle: dict[str, Any],
     query: str,
     language_filter: str = "All",
+    base_dir: Path | None = None,
 ) -> list[dict[str, Any]]:
-    """Search across filenames, symbols, AI docs, and line-level source code."""
+    """Hybrid ChromaDB semantic vector + exact symbol/line search across repository files."""
     q = (query or "").strip().lower()
     if not q:
         return []
+
+    ws_id = bundle.get("workspace_id", "")
+    prefer_gemini = str(bundle.get("embedding_backend", "")).startswith("gemini:")
+    semantic_hits_by_path: dict[str, dict[str, Any]] = {}
+    if ws_id:
+        try:
+            vec_hits = query_chunks_semantic(
+                workspace_id=ws_id,
+                query=query,
+                top_k=15,
+                language_filter=language_filter,
+                prefer_gemini_embeddings=prefer_gemini,
+                base_dir=base_dir,
+            )
+            for vh in vec_hits:
+                meta = vh.get("metadata") or {}
+                fpath = meta.get("path", "")
+                if not fpath:
+                    continue
+                prev = semantic_hits_by_path.get(fpath)
+                if prev is None or vh["similarity"] > prev["similarity"]:
+                    semantic_hits_by_path[fpath] = {
+                        "similarity": vh["similarity"],
+                        "chunk_type": meta.get("chunk_type", "code"),
+                        "start_line": meta.get("start_line", 1),
+                        "end_line": meta.get("end_line", 1),
+                        "snippet": vh.get("text", ""),
+                    }
+        except Exception:
+            pass
 
     results: list[dict[str, Any]] = []
     module_docs = bundle.get("module_docs", {})
@@ -394,29 +426,39 @@ def search_codebase(
             continue
 
         doc_info = module_docs.get(pf["path"], {})
-        score = 0
+        lexical_score = 0.0
         matched_lines: list[tuple[int, str]] = []
 
         if q in pf["path"].lower():
-            score += 8
+            lexical_score += 8.0
         for sym in pf.get("symbols", []):
             if q in sym.lower():
-                score += 6
+                lexical_score += 6.0
         if q in doc_info.get("summary", "").lower():
-            score += 4
+            lexical_score += 4.0
 
         for lineno, line in enumerate(pf.get("redacted_text", "").splitlines(), start=1):
             if q in line.lower():
-                score += 2
+                lexical_score += 2.0
                 if len(matched_lines) < 5:
                     matched_lines.append((lineno, line.strip()))
 
-        if score > 0:
+        sem_info = semantic_hits_by_path.get(pf["path"])
+        sem_sim = sem_info["similarity"] if sem_info else 0.0
+        combined_score = lexical_score + (sem_sim * 10.0)
+
+        if lexical_score > 0 or sem_sim >= 0.12:
             results.append({
                 "path": pf["path"],
                 "language": pf["language"],
                 "loc": pf["loc"],
-                "score": score,
+                "score": round(combined_score, 3),
+                "semantic_similarity": round(sem_sim * 100.0, 1) if sem_sim > 0 else 0.0,
+                "matched_range": (
+                    f"L{sem_info['start_line']}-L{sem_info['end_line']}"
+                    if sem_info and sem_info.get("chunk_type") == "code"
+                    else None
+                ),
                 "summary": doc_info.get("summary", ""),
                 "matched_lines": matched_lines,
                 "symbols": pf.get("symbols", [])[:8],
@@ -431,10 +473,34 @@ def answer_codebase_question(
     question: str,
     stakeholder_role: str = "Developer",
     use_ai: bool = True,
+    base_dir: Path | None = None,
 ) -> dict[str, Any]:
-    """Answer developer/stakeholder questions grounded in indexed modules, docs, and dependencies."""
+    """Answer stakeholder questions grounded via ChromaDB semantic chunks, module docs, and dependencies."""
     tokens = [t for t in re.findall(r"[A-Za-z0-9_]{2,}", question.lower()) if t not in {"what", "where", "when", "does", "this", "that", "with", "from", "which", "have", "about", "explain", "show"}]
-    ranked: list[tuple[int, dict[str, Any]]] = []
+    ws_id = bundle.get("workspace_id", "")
+    prefer_gemini = str(bundle.get("embedding_backend", "")).startswith("gemini:")
+
+    vector_chunks_by_path: dict[str, list[dict[str, Any]]] = {}
+    used_vectordb = False
+    if ws_id:
+        try:
+            vec_hits = query_chunks_semantic(
+                workspace_id=ws_id,
+                query=question,
+                top_k=8,
+                prefer_gemini_embeddings=prefer_gemini,
+                base_dir=base_dir,
+            )
+            if vec_hits:
+                used_vectordb = True
+                for vh in vec_hits:
+                    fpath = (vh.get("metadata") or {}).get("path", "")
+                    if fpath:
+                        vector_chunks_by_path.setdefault(fpath, []).append(vh)
+        except Exception:
+            pass
+
+    ranked: list[tuple[float, dict[str, Any]]] = []
     module_docs = bundle.get("module_docs", {})
     edges = bundle.get("dependency_graph", {}).get("edges", [])
 
@@ -448,10 +514,11 @@ def answer_codebase_question(
             module_docs.get(pf["path"], {}).get("summary", ""),
             pf.get("redacted_text", "")[:2500],
         ]).lower()
-        score = sum(3 if tok in pf["path"].lower() else (2 if tok in haystack else 0) for tok in tokens)
-        if pf["language"] != "Documentation":
-            score += 1  # tiny prior for code modules when query is broad
-        ranked.append((score, pf))
+        lex_score = sum(3.0 if tok in pf["path"].lower() else (2.0 if tok in haystack else 0.0) for tok in tokens)
+        vec_hits_for_file = vector_chunks_by_path.get(pf["path"], [])
+        vec_boost = max((h["similarity"] for h in vec_hits_for_file), default=0.0) * 8.0
+        total_score = lex_score + vec_boost + (1.0 if pf["language"] != "Documentation" else 0.0)
+        ranked.append((total_score, pf))
 
     ranked.sort(key=lambda item: item[0], reverse=True)
     top_files = [pf for _, pf in ranked[:4]]
@@ -464,14 +531,19 @@ def answer_codebase_question(
             f"{e['source']} --{e['relation']}--> {e['target']}"
             for e in edges if e["source"] == pf["path"] or e["target"] == pf["path"]
         ][:6]
-        excerpt = "\n".join(pf.get("redacted_text", "").splitlines()[:70])
+        retrieved_chunks = vector_chunks_by_path.get(pf["path"], [])
+        if retrieved_chunks:
+            excerpt = "\n...\n".join(c["text"][:1600] for c in retrieved_chunks[:2])
+        else:
+            excerpt = "\n".join(pf.get("redacted_text", "").splitlines()[:70])
         context_blocks.append(
             f"### {pf['path']} ({pf['language']})\n"
             f"Doc Summary: {doc_summary}\n"
             f"Dependencies: {related_edges}\n"
-            f"Code Excerpt:\n```\n{excerpt}\n```"
+            f"Retrieved Context:\n```\n{excerpt}\n```"
         )
 
+    vdb_prefix = "ChromaDB + " if used_vectordb else ""
     if use_ai:
         try:
             client = LLMClient()
@@ -492,12 +564,11 @@ def answer_codebase_question(
                     return {
                         "answer": ai_ans,
                         "citations": citations,
-                        "mode": f"Gemini AI ({client.model})",
+                        "mode": f"{vdb_prefix}Gemini AI ({client.model})",
                     }
         except Exception:
             pass
 
-    # Rich deterministic grounded fallback
     bullets = []
     for pf in top_files:
         doc = module_docs.get(pf["path"], {})
@@ -508,12 +579,12 @@ def answer_codebase_question(
             f"  - *Symbols*: `{syms}` | *DB Tables*: `{tbls}`"
         )
     answer = (
-        f"**Grounded Answer ({stakeholder_role} View — Structural Engine):**\n\n"
+        f"**Grounded Answer ({stakeholder_role} View — {vdb_prefix}Structural Engine):**\n\n"
         f"Based on your query **\"{question}\"**, the most relevant modules in `{bundle.get('repo_name')}` are:\n\n"
         + "\n".join(bullets)
     )
     return {
         "answer": answer,
         "citations": citations,
-        "mode": "Offline Structural Grounding",
+        "mode": f"{vdb_prefix}Offline Structural Grounding",
     }

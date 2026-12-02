@@ -12,6 +12,7 @@ if str(_APP_ROOT) not in sys.path:
 from src.doc_generator import STAKEHOLDER_ROLES, build_documentation_bundle
 from src.ingestion import ingest_from_demo_repo
 from src.storage import list_workspaces, load_workspace, log_studio_event, save_workspace
+from src.vector_store import get_vectordb_stats
 
 st.set_page_config(
     page_title="Legacy Doc Studio — AI Codebase Documentation",
@@ -83,6 +84,15 @@ with st.sidebar:
         help="Adapts documentation summaries, risk priorities, and AI Q&A tone to your team role.",
     )
 
+    def _on_workspace_select() -> None:
+        wid = st.session_state.get("sidebar_ws_select")
+        if wid and wid != st.session_state.get("active_workspace_id"):
+            loaded = load_workspace(wid)
+            if loaded is not None:
+                st.session_state["active_workspace_id"] = wid
+                st.session_state["active_bundle"] = loaded
+                log_studio_event("WORKSPACE_SWITCHED", st.session_state["stakeholder_role"], wid)
+
     workspaces = list_workspaces()
     if workspaces:
         ws_ids = [w["workspace_id"] for w in workspaces]
@@ -91,21 +101,17 @@ with st.sidebar:
             for w in workspaces
         }
         cur_ws = st.session_state.get("active_workspace_id")
-        idx = ws_ids.index(cur_ws) if cur_ws in ws_ids else 0
-        chosen_ws = st.selectbox(
+        if cur_ws in ws_ids:
+            st.session_state["sidebar_ws_select"] = cur_ws
+        else:
+            st.session_state["sidebar_ws_select"] = ws_ids[0]
+        st.selectbox(
             "Active repository workspace",
             options=ws_ids,
-            index=idx,
             format_func=lambda wid: ws_labels.get(wid, wid),
             key="sidebar_ws_select",
+            on_change=_on_workspace_select,
         )
-        if chosen_ws != st.session_state.get("active_workspace_id"):
-            loaded = load_workspace(chosen_ws)
-            if loaded is not None:
-                st.session_state["active_workspace_id"] = chosen_ws
-                st.session_state["active_bundle"] = loaded
-                log_studio_event("WORKSPACE_SWITCHED", st.session_state["stakeholder_role"], chosen_ws)
-                st.rerun()
 
     st.toggle(
         "Client confidentiality mode",
@@ -119,10 +125,12 @@ with st.sidebar:
     )
 
     bundle = st.session_state.get("active_bundle")
+    vdb_stats = get_vectordb_stats()
     if bundle:
         m = bundle.get("metrics", {})
         st.caption(
             f"Mode: {bundle.get('ai_mode', 'Structural')}\n\n"
+            f"Vector DB: ChromaDB ({vdb_stats['workspace_count']} repos · {m.get('vectordb_chunks', vdb_stats['chunk_count'])} chunks)\n\n"
             f"Files: {m.get('total_files', 0)} · LoC: {m.get('total_loc', 0):,} · "
             f"Secrets Masked: {m.get('redacted_secrets_count', 0)}"
         )

@@ -226,7 +226,7 @@ class LoanProcessingTests(unittest.TestCase):
         self.assertIn("VOTER_ID", parsed["rules"]["required_document_types"])
         self.assertTrue(parsed["offer_highlights"])
 
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
             pdir = Path(td) / "policies"
             qdir = Path(td) / "queue"
             pol_v1 = save_policy(
@@ -293,7 +293,7 @@ class LoanProcessingTests(unittest.TestCase):
             self.assertEqual(len(get_application(queued["application_id"], base_dir=qdir)["history"]), 4)
 
     def test_resubmit_single_document_revalidates_full_five_document_set(self):
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
             qdir = Path(td) / "queue"
             initial_uploads = [
                 _DummyUpload("pan.pdf", _make_text_pdf(["PAN CARD", "Name: RAHUL SHARMA", "DOB: 1990-05-14", "PAN: ABCDE1234F"])),
@@ -403,7 +403,7 @@ class LoanProcessingTests(unittest.TestCase):
         self.assertEqual(report["eligibility"]["requested_tenure_months"], 36)
         self.assertEqual(report["eligibility"]["estimated_processing_fee_inr"], 9000.0)
 
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
             qdir = Path(td) / "queue"
             queued = submit_application(
                 report=report,
