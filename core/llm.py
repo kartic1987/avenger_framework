@@ -1,7 +1,8 @@
 from typing import Optional
 from core.config import GEMINI_API_KEY, GEMINI_MODEL
 
-_FALLBACK_MODELS = ("gemini-3.6-flash", "gemini-3.1-flash-lite", "gemini-3.8-flash")
+_FALLBACK_MODELS = ("gemini-3.1-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash")
+_RESOLVED_MODEL_CACHE: dict[str, str] = {}
 
 
 class LLMClient:
@@ -16,7 +17,7 @@ class LLMClient:
                 self.client = genai.Client(
                     api_key=GEMINI_API_KEY,
                     http_options=types.HttpOptions(
-                        timeout=30000,
+                        timeout=10000,
                         retry_options=types.HttpRetryOptions(attempts=1),
                     ),
                 )
@@ -28,7 +29,12 @@ class LLMClient:
         return self.client is not None
 
     def _candidate_models(self) -> list[str]:
-        candidates = [self.model]
+        candidates: list[str] = []
+        cached = _RESOLVED_MODEL_CACHE.get(self.model)
+        if cached:
+            candidates.append(cached)
+        if self.model not in candidates:
+            candidates.append(self.model)
         for model in _FALLBACK_MODELS:
             if model not in candidates:
                 candidates.append(model)
@@ -84,6 +90,7 @@ class LLMClient:
                         )
                     else:
                         raise
+                _RESOLVED_MODEL_CACHE[GEMINI_MODEL] = model_name
                 self.model = model_name
                 return response.text or "The model returned an empty response."
             except Exception as exc:
