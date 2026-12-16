@@ -2,10 +2,10 @@
 .venv/
 __pycache__/
 *.pyc
-data/uploads/*
-data/ocr_cache/*
-data/audit_logs/*
-data/policies/*
-data/loan_queue/*
-data/knowledge/index.json
+.states/
+apps/*/.states/
+apps/*/.web/
+apps/*/assets/theme.css
+chroma_db/
+data/ocr_cache/
 .DS_Store

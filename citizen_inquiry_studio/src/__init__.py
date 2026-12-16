@@ -1,1 +1,0 @@
-"""CivicAssist AI backend package."""

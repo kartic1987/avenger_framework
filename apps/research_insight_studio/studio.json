@@ -1,0 +1,9 @@
+{
+  "studio_id": "research_insight_studio",
+  "title": "BioInsight Studio",
+  "subtitle": "Pharma R&D Intelligence",
+  "app_name": "research_app",
+  "frontend_port": 8507,
+  "backend_port": 8508,
+  "secret_key": "bioinsight-ai-local-session-key"
+}

@@ -1,0 +1,9 @@
+{
+  "studio_id": "__STUDIO_ID__",
+  "title": "__TITLE__",
+  "subtitle": "__SUBTITLE__",
+  "app_name": "__APP_NAME__",
+  "frontend_port": __FRONTEND_PORT__,
+  "backend_port": __BACKEND_PORT__,
+  "secret_key": "__SECRET_KEY__"
+}

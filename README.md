@@ -1,64 +1,67 @@
-# GenAI Reusable Application Framework
+# GenAI Modular Application Framework (Reflex Python)
 
-A modular Python + Streamlit starter project for the six reusable solution categories:
-1. Document intelligence
-2. RAG knowledge assistant
-3. Classification and risk assessment
-4. Predictive analytics
-5. Workflow automation
-6. Code intelligence
+A modular Python + **Reflex (`0.12.0`)** framework organized into shared core services (`core/`), a reusable frosted pastel UI component library (`shared_ui/`), a starter blueprint (`templates/starter_studio/`), and pluggable applications under `apps/`.
 
-## Requirements
-- Python 3.10 or newer
-- Optional: Google Gemini API key
+## Folder Architecture
 
-## Setup - Windows
-Execute .\run.bat
-
-## Restart (Windows)
-Use the project virtual environment so all installed dependencies (such as `pypdf`) are used:
-```powershell
-.\.venv\Scripts\python.exe -m streamlit run app/Home.py
-```
-Or activate `.venv` first (`.\.venv\Scripts\Activate.ps1`), then run `streamlit run app/Home.py`.
-
-Add `GEMINI_API_KEY` to `.env` to enable Gemini responses. If no key is configured, the framework runs in demo mode with deterministic local responses. Do not use demo mode for production decisions.
-
-## Modules
-- `core/llm.py`: Gemini adapter and safe demo fallback
-- `core/guardrails.py`: input checks and output grounding helpers
-- `core/document_loader.py`: TXT, MD, PDF (digital text + offline OCR via PyMuPDF and RapidOCR), DOCX, CSV and JSON extraction
-- `engines/document_engine.py`: extraction, summarization and structured output
-- `engines/rag_engine.py`: local TF-IDF retrieval with source references
-- `engines/classification_engine.py`: category/risk scoring and explanation
-- `engines/prediction_engine.py`: baseline numeric forecasting and narrative
-- `engines/workflow_engine.py`: configurable sequential workflow execution
-- `engines/code_engine.py`: Python AST-based code inventory and documentation
-- `app/Home.py`: Streamlit user interface
-
-## Important limitations
-This is a complete runnable MVP/framework, not a production-certified banking, legal, insurance, medical, or compliance system.
-- Risk scores are illustrative rules and must be reviewed by domain experts.
-- The prediction module is a simple baseline, not a validated forecasting model.
-- RAG uses local TF-IDF retrieval. For large corpora, replace it with a vector database and embeddings.
-- PDF extraction runs offline OCR (PyMuPDF + RapidOCR) on pages without embedded text; large scanned books can take a few minutes to process on CPU.
-- The code intelligence module parses Python source only. Other languages need language-specific parsers.
-- Add authentication, authorization, encryption, secrets management, monitoring, rate limiting, human approval and security testing before deployment.
-
-## Add a knowledge document
-Upload documents from the RAG page. They are stored under `data/knowledge/` and indexed locally. Supported formats: TXT, MD, PDF, DOCX, CSV, JSON.
-
-## Run tests
-```bash
-python -m unittest discover -s tests -v
+```text
+avenger_framework/
+├── core/                         # Reusable AI, LLM, OCR, ChromaDB, privacy, PDF, and registry utilities
+│   ├── audit.py
+│   ├── config.py
+│   ├── document_loader.py
+│   ├── llm.py
+│   ├── privacy.py
+│   ├── reporting.py
+│   ├── studio_registry.py        # Discovers `apps/*/studio.json` & scaffolds new studio plugins
+│   └── vector_db.py
+├── shared_ui/                    # Reusable Reflex UI kit & single-source pastel-frosted theme
+│   ├── theme/framework.css       # Shared 50%-softened pastel aura & floating frosted cards/sidebar
+│   ├── styles.py                 # `create_studio_config()`, `create_studio_app()`, `sync_shared_theme()`
+│   └── components/               # `sidebar.py`, `layout.py`, `chat.py`, `charts.py`, `upload.py`
+├── apps/                         # Pluggable Reflex studio applications (`studio.json` + domain `src/`)
+│   ├── legacy_doc_studio/        # http://localhost:8502
+│   ├── retail_recommender_studio/# http://localhost:8505
+│   └── research_insight_studio/  # http://localhost:8507
+├── templates/starter_studio/     # Blueprint used to scaffold new studios
+├── scripts/new_studio.py         # CLI generator for creating new studio plugins
+└── tests/                        # Core, modularity & scaffolding test suites
 ```
 
+## Running an Existing Studio (Windows)
+Use the project virtual environment (`.venv`):
 
-## Common error troubleshoot
-
-`ModuleNotFoundError: No module named 'pypdf'`:
-This happens if `streamlit run app/Home.py` runs with your global Python instead of `.venv`. Either install dependencies into `.venv` and run using `.venv`:
 ```powershell
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m streamlit run app/Home.py
+# Legacy Doc Studio (http://localhost:8502)
+cd apps\legacy_doc_studio; ..\..\.venv\Scripts\reflex.exe run
+
+# ShopSense AI (http://localhost:8505)
+cd apps\retail_recommender_studio; ..\..\.venv\Scripts\reflex.exe run
+
+# BioInsight Studio (http://localhost:8507)
+cd apps\research_insight_studio; ..\..\.venv\Scripts\reflex.exe run
+```
+
+Or run `.\run.bat` from the repository root.
+
+## Creating & Plugging In a New Application
+Run the generator script to scaffold a new Reflex app under `apps/<studio_id>/`, pre-wired to `core/` and `shared_ui/`:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\new_studio.py support_copilot --title "Support Copilot" --subtitle "Customer Escalation Hub" --port 8510
+cd apps\support_copilot
+..\..\.venv\Scripts\reflex.exe run
+```
+
+Every new studio gets:
+- `studio.json` manifest (automatically discovered by `core.studio_registry.discover_studios()`)
+- `rxconfig.py` using `shared_ui.create_studio_config(...)`
+- `<studio_id>_app/` using `shared_ui.create_studio_app(...)`, `sidebar_shell`, `studio_shell`, `metric_card`, `chat_scroll_box`, and synced `/theme.css`
+
+## Run Tests
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -m unittest discover -s apps\legacy_doc_studio\tests -v
+.\.venv\Scripts\python.exe -m unittest discover -s apps\retail_recommender_studio\tests -v
+.\.venv\Scripts\python.exe -m unittest discover -s apps\research_insight_studio\tests -v
 ```

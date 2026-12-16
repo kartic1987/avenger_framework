@@ -27,9 +27,7 @@ class AuditEvent:
         return asdict(self)
 
 
-_MODULE_LOG_ALIASES: dict[str, tuple[str, ...]] = {
-    "loan": ("loan", "loan_processing"),
-}
+_MODULE_LOG_ALIASES: dict[str, tuple[str, ...]] = {}
 
 
 def _migrate_legacy_audit_logs_once() -> None:

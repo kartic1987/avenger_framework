@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 set -e
-python -m venv .venv
+[ -d .venv ] || python -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
-[ -f .env ] || cp .env.example .env
-streamlit run app/Home.py
+[ -f .env ] || [ ! -f .env.example ] || cp .env.example .env
+
+STUDIO="${1:-retail_recommender_studio}"
+cd "apps/$STUDIO"
+reflex run

@@ -1,0 +1,9 @@
+{
+  "studio_id": "retail_recommender_studio",
+  "title": "ShopSense AI",
+  "subtitle": "Personalized Retail & Ops Console",
+  "app_name": "retail_app",
+  "frontend_port": 8505,
+  "backend_port": 8506,
+  "secret_key": "shopsense-ai-local-session-key"
+}
