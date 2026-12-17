@@ -5,19 +5,19 @@ import reflex as rx
 
 
 def sidebar_header(title: str | rx.Var[str], icon_name: str = "layers") -> rx.Component:
-    """Section 1 header: dark brushed metallic header bar with badge, title, and chevron."""
+    """Section 1 header: light brushed metallic header bar with aqua-glass badge, title, and chevron."""
     return rx.hstack(
         rx.hstack(
             rx.box(
                 rx.icon(icon_name, size=18, color="#ffffff"),
                 class_name="sidebar-workspace-badge",
             ),
-            rx.text(title, weight="bold", size="3", color="#ffffff"),
+            rx.text(title, weight="bold", size="3", color="#0f172a"),
             spacing="3",
             align="center",
         ),
         rx.spacer(),
-        rx.icon("chevron-right", size=15, color="#cbd5e1"),
+        rx.icon("chevron-right", size=15, color="#475569"),
         width="100%",
         align="center",
         class_name="sidebar-header-band",

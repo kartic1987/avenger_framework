@@ -85,10 +85,10 @@ def render_header() -> rx.Component:
                     width="40px",
                     height="40px",
                     border_radius="4px",
-                    background="linear-gradient(135deg, #27c0e5 0%, #2076d2 100%)",
-                    border="1px solid rgba(147, 224, 255, 0.45)",
+                    background="linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)",
+                    border="1px solid #4338ca",
                     color="#ffffff",
-                    box_shadow="inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 4px 12px rgba(32, 148, 205, 0.42)",
+                    box_shadow="inset 0 1px 0 rgba(255, 255, 255, 0.30), 0 3px 10px rgba(79, 70, 229, 0.28)",
                     display="flex",
                     align_items="center",
                     justify_content="center",
@@ -98,21 +98,21 @@ def render_header() -> rx.Component:
                 ),
                 rx.vstack(
                     rx.hstack(
-                        rx.text("ShopSense", weight="bold", size="5", color="#ffffff", trim="both"),
+                        rx.text("ShopSense", weight="bold", size="5", color="#0f172a", trim="both"),
                         rx.box(
-                            rx.text("AI", size="1", weight="bold", color="#ede9fe"),
-                            background="rgba(167, 139, 250, 0.24)",
-                            border="1px solid rgba(196, 181, 253, 0.40)",
+                            rx.text("AI", size="1", weight="bold", color="#334155"),
+                            background="#e2e8f0",
+                            border="1px solid #bcc6d6",
                             border_radius="3px",
                             padding_x="0.45rem",
                             padding_y="0.08rem",
                             line_height="1.2",
                         ),
                         rx.hstack(
-                            rx.box(width="6px", height="6px", border_radius="9999px", background="#fb7185"),
-                            rx.text(f"{ShopSenseState.promo_count} live deals", size="1", weight="medium", color="#fed7aa"),
-                            background="rgba(251, 146, 60, 0.16)",
-                            border="1px solid rgba(251, 146, 60, 0.42)",
+                            rx.box(width="6px", height="6px", border_radius="9999px", background="#ffffff"),
+                            rx.text(f"{ShopSenseState.promo_count} live deals", size="1", weight="medium", color="#ffffff"),
+                            background="#d2665a",
+                            border="1px solid #b85247",
                             border_radius="3px",
                             padding_x="0.5rem",
                             padding_y="0.08rem",
@@ -122,14 +122,14 @@ def render_header() -> rx.Component:
                         spacing="2",
                         align="center",
                     ),
-                    rx.text("Curated storefront & AI shopping assistant", size="1", color="#cbd5e1", weight="medium"),
+                    rx.text("Curated storefront & AI shopping assistant", size="1", color="#475569", weight="medium"),
                     spacing="1",
                     align="start",
                 ),
                 spacing="3",
                 align="center",
             ),
-            rx.box(class_name="header-mid-connector", flex="1", min_width="20px", align_self="stretch"),
+            rx.spacer(),
             rx.hstack(
                 rx.cond(
                     ShopSenseState.is_customer,
@@ -137,9 +137,9 @@ def render_header() -> rx.Component:
                         rx.popover.root(
                             rx.popover.trigger(
                                 rx.button(
-                                    rx.icon("shopping-cart", size=15, color="#67e8f9"),
-                                    rx.text(f"Cart ({ShopSenseState.cart_count}) · ", color="#ffffff"),
-                                    rx.text(ShopSenseState.cart_subtotal_str, color="#a5f3fc", weight="bold"),
+                                    rx.icon("shopping-cart", size=15, color="#1e293b"),
+                                    rx.text(f"Cart ({ShopSenseState.cart_count}) · ", color="#0f172a"),
+                                    rx.text(ShopSenseState.cart_subtotal_str, color="#0f172a", weight="bold"),
                                     size="2",
                                     class_name="header-chrome-btn",
                                 )
@@ -175,8 +175,8 @@ def render_header() -> rx.Component:
                         rx.popover.root(
                             rx.popover.trigger(
                                 rx.button(
-                                    rx.icon("user", size=15, color="#c4b5fd"),
-                                    rx.text(f"Profile ({ShopSenseState.pref_count})", color="#ffffff"),
+                                    rx.icon("user", size=15, color="#334155"),
+                                    rx.text(f"Profile ({ShopSenseState.pref_count})", color="#0f172a"),
                                     size="2",
                                     class_name="header-chrome-btn",
                                 )
@@ -591,7 +591,7 @@ def render_storefront_view() -> rx.Component:
             ),
             rx.box(
                 rx.vstack(
-                    rx.hstack(rx.icon("sparkles", size=18, color="#2563eb"), rx.text("AI Shopping Assistant", weight="bold", size="4", color="#0f172a"), spacing="2", align="center"),
+                    rx.hstack(rx.icon("sparkles", size=18, color="#1b8b9b"), rx.text("AI Shopping Assistant", weight="bold", size="4", color="#0f172a"), spacing="2", align="center"),
                     rx.text("Ask about any product, INR budget picks, or live stock checks.", size="1", color="#64748b"),
                     rx.box(
                         rx.vstack(
