@@ -520,6 +520,29 @@ html, body {
   cursor: default;
 }
 
+/* Pearl-White Shaded Action Button (matches Add button depth & gloss) */
+.clean-btn-white-styled {
+  background: linear-gradient(180deg, #ffffff 0%, #fafbfd 22%, #f1f4f8 48%, #e9edf4 66%, #eef1f6 88%, #e0e6ef 100%) !important;
+  border: 1px solid #b5c0cf !important;
+  box-shadow: inset 0 1px 0 #ffffff, inset 0 -1px 0 rgba(15, 23, 42, 0.12), 0 3px 8px -2px rgba(15, 23, 42, 0.14) !important;
+  color: #1e293b !important;
+  text-shadow: 0 1px 0 #ffffff;
+  border-radius: 3px !important;
+  padding: 0.43rem 0.92rem !important;
+  font-weight: 600 !important;
+  font-size: 0.84rem !important;
+  white-space: nowrap !important;
+  cursor: pointer;
+  transition: filter 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.clean-btn-white-styled:hover:not(:disabled) {
+  filter: brightness(1.015);
+  border-color: #7c9ec5 !important;
+  box-shadow: inset 0 1px 0 #ffffff, inset 0 -1px 0 rgba(16, 42, 76, 0.16), 0 4px 12px -2px rgba(16, 42, 76, 0.18) !important;
+  color: #0f172a !important;
+}
+
 .clean-btn-pill {
   background: linear-gradient(180deg, #ffffff 0%, #eef1f6 100%) !important;
   border: 1px solid #c2cad6 !important;

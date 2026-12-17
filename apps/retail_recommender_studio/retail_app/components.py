@@ -311,7 +311,7 @@ def render_product_card(item: ProductCardItem, show_rationale: bool = False, sho
                 rx.button(
                     "View",
                     size="1",
-                    class_name="clean-btn-pill",
+                    class_name="clean-btn-white-styled",
                     flex="1",
                     on_click=lambda: ShopSenseState.view_product(item.sku_id, item.channel_source),
                 ),
