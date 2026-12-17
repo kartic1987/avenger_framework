@@ -7,6 +7,9 @@ from .chat import (
     chat_scroll_box,
     prompt_chip_button,
     user_chat_bubble,
+    whatsapp_chat_composer,
+    whatsapp_chat_header,
+    whatsapp_quick_topic,
 )
 from .layout import (
     metric_card,
@@ -56,4 +59,7 @@ __all__ = [
     "table_container",
     "upload_dropzone",
     "user_chat_bubble",
+    "whatsapp_chat_composer",
+    "whatsapp_chat_header",
+    "whatsapp_quick_topic",
 ]

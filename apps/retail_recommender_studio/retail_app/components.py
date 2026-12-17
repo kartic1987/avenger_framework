@@ -7,7 +7,6 @@ from shared_ui import (
     bar_chart_card,
     metric_card,
     pie_chart_card,
-    prompt_chip_button,
     sidebar_divider,
     sidebar_header,
     sidebar_item_row,
@@ -17,12 +16,15 @@ from shared_ui import (
     sidebar_section_label,
     sidebar_shell,
     user_chat_bubble,
+    whatsapp_chat_composer,
+    whatsapp_chat_header,
 )
 from .state import (
     AssistantMessage,
     AssistantOptionItem,
     CartLineItem,
     DetailQAMessage,
+    LLMAuditCallRow,
     OpsEventRow,
     OpsInventoryRow,
     ProductCardItem,
@@ -170,6 +172,9 @@ def render_header() -> rx.Component:
                                     width="330px",
                                     spacing="2",
                                 ),
+                                background="#ffffff",
+                                border="1px solid #b3becb",
+                                box_shadow="0 16px 36px -8px rgba(15, 23, 42, 0.24)",
                             ),
                         ),
                         rx.popover.root(
@@ -203,7 +208,27 @@ def render_header() -> rx.Component:
                                     width="310px",
                                     spacing="2",
                                 ),
+                                background="#ffffff",
+                                border="1px solid #b3becb",
+                                box_shadow="0 16px 36px -8px rgba(15, 23, 42, 0.24)",
                             ),
+                        ),
+                        rx.button(
+                            rx.icon("bot", size=17, color="#ffffff"),
+                            rx.box(
+                                position="absolute",
+                                top="0px",
+                                right="0px",
+                                width="9px",
+                                height="9px",
+                                border_radius="9999px",
+                                background="#22c55e",
+                                border="1.5px solid #e7ecf3",
+                            ),
+                            size="2",
+                            class_name="header-bot-btn",
+                            title="Chat with ShopSense AI",
+                            on_click=ShopSenseState.toggle_assistant,
                         ),
                         spacing="2",
                         align="center",
@@ -220,8 +245,15 @@ def render_header() -> rx.Component:
                         rx.button(
                             "Ops Manager",
                             size="1",
-                            class_name=rx.cond(ShopSenseState.is_customer, "header-seg-idle", "header-seg-active"),
+                            class_name=rx.cond(ShopSenseState.is_ops_manager, "header-seg-active", "header-seg-idle"),
                             on_click=lambda: ShopSenseState.set_active_role("Ops Manager"),
+                        ),
+                        rx.button(
+                            rx.icon("activity", size=13),
+                            rx.text("LLM Audit"),
+                            size="1",
+                            class_name=rx.cond(ShopSenseState.is_llm_audit, "header-seg-active", "header-seg-idle"),
+                            on_click=lambda: ShopSenseState.set_active_role("LLM Audit"),
                         ),
                         spacing="1",
                         align="center",
@@ -349,7 +381,7 @@ def _assistant_option_card(opt: AssistantOptionItem) -> rx.Component:
             align="center",
             spacing="2",
         ),
-        class_name="clean-chat-option",
+        class_name="wa-option-card",
         width="100%",
     )
 
@@ -445,54 +477,47 @@ def render_product_detail_view() -> rx.Component:
             ),
             rx.box(
                 rx.vstack(
-                    rx.text(f"Ask About This Product · {d.title}", weight="bold", size="3", color="#0f172a"),
-                    rx.text("Instant AI Q&A grounded in product specs, live stock & INR pricing.", size="1", color="#64748b"),
-                    rx.box(
-                        rx.grid(
-                            rx.button("Key specs & fit", size="1", class_name="clean-btn-pill", width="100%", on_click=lambda: ShopSenseState.ask_detail_question("Summarize key specs and who this is best suited for")),
-                            rx.button("INR deal value?", size="1", class_name="clean-btn-pill", width="100%", on_click=lambda: ShopSenseState.ask_detail_question("Is the current INR price & discount good value?")),
-                            rx.button("Stock & highlights", size="1", class_name="clean-btn-pill", width="100%", on_click=lambda: ShopSenseState.ask_detail_question("Check current stock availability and highlights")),
-                            columns="3",
-                            spacing="2",
-                            width="100%",
-                        ),
-                        class_name="clean-soft-box",
-                        width="100%",
+                    whatsapp_chat_header(
+                        title="Product Expert",
+                        pretitle="Ask about",
+                        subtitle=d.title,
+                        avatar_src="/assistant_avatar.svg",
+                        on_clear=ShopSenseState.clear_detail_chat,
                     ),
-                    rx.scroll_area(
+                    rx.box(
                         rx.vstack(
-                            rx.cond(
-                                ShopSenseState.detail_messages.length() == 0,
-                                rx.text("Ask a question below or pick a quick prompt above — answers scroll here.", size="1", color="#64748b"),
-                                rx.foreach(ShopSenseState.detail_messages, _detail_msg_item),
-                            ),
+                            assistant_chat_bubble(f"Hi! Ask me anything about {d.title} — specs, live stock & INR value."),
+                            rx.foreach(ShopSenseState.detail_messages, _detail_msg_item),
                             rx.cond(
                                 ShopSenseState.detail_busy,
-                                rx.hstack(rx.spinner(size="1"), rx.text("Checking product specs & live INR deal...", size="2", color="#1e40af"), spacing="2"),
+                                rx.box(
+                                    rx.hstack(rx.spinner(size="1"), rx.text("Checking product specs & live INR deal...", size="1", color="#475569"), spacing="2", align="center"),
+                                    class_name="wa-bubble-bot",
+                                ),
                             ),
                             spacing="2",
                             width="100%",
                         ),
-                        height="270px",
-                        type="always",
-                        scrollbars="vertical",
-                        class_name="clean-scroll-box",
+                        id="shopsense-detail-chat-scroll",
+                        flex="1 1 0%",
+                        min_height="0",
+                        class_name="wa-chat-scroll",
                         width="100%",
                     ),
-                    rx.form(
-                        rx.hstack(
-                            rx.input(placeholder=f"Ask anything about {d.title}...", value=ShopSenseState.detail_input, on_change=ShopSenseState.set_detail_input, flex="1", size="2"),
-                            rx.button(rx.icon("send", size=14), rx.text("Ask"), type="submit", size="2", class_name="clean-btn-primary", disabled=ShopSenseState.detail_busy),
-                            width="100%",
-                            spacing="2",
-                        ),
+                    whatsapp_chat_composer(
+                        placeholder="Enter your message...",
+                        value=ShopSenseState.detail_input,
+                        on_change=ShopSenseState.set_detail_input,
                         on_submit=lambda _fd: ShopSenseState.ask_detail_question(""),
-                        width="100%",
+                        busy=ShopSenseState.detail_busy,
+                        brand_label="ShopSense AI",
                     ),
-                    spacing="2",
+                    spacing="0",
                     width="100%",
+                    height="100%",
+                    min_height="0",
                 ),
-                class_name="clean-assistant-panel",
+                class_name="wa-widget-card",
             ),
             columns="2",
             spacing="4",
@@ -511,6 +536,74 @@ def _category_tab_btn(cat: str) -> rx.Component:
         size="1",
         class_name=rx.cond(is_active, "clean-pill-selected", "clean-btn-pill"),
         on_click=lambda: ShopSenseState.set_selected_category(cat),
+    )
+
+
+def render_assistant_overlay() -> rx.Component:
+    return rx.cond(
+        ShopSenseState.assistant_open,
+        rx.fragment(
+            rx.box(
+                class_name="wa-overlay-backdrop",
+                on_click=ShopSenseState.close_assistant,
+            ),
+            rx.box(
+                rx.vstack(
+                    whatsapp_chat_header(
+                        title="ShopSense AI",
+                        pretitle="Chat with",
+                        subtitle="We are online!",
+                        avatar_src="/assistant_avatar.svg",
+                        on_clear=ShopSenseState.clear_assistant_chat,
+                        on_toggle_fullscreen=ShopSenseState.toggle_assistant_fullscreen,
+                        fullscreen=ShopSenseState.assistant_fullscreen,
+                        on_close=ShopSenseState.close_assistant,
+                    ),
+                    rx.box(
+                        rx.vstack(
+                            assistant_chat_bubble("Hi! Ask me about any product, specs, live stock, or INR deals."),
+                            rx.foreach(ShopSenseState.assistant_messages, _assistant_msg_item),
+                            rx.cond(
+                                ShopSenseState.assistant_busy,
+                                rx.box(
+                                    rx.hstack(
+                                        rx.spinner(size="1"),
+                                        rx.text("Checking live INR pricing & inventory...", size="1", color="#475569"),
+                                        spacing="2",
+                                        align="center",
+                                    ),
+                                    class_name="wa-bubble-bot",
+                                ),
+                            ),
+                            spacing="2",
+                            width="100%",
+                        ),
+                        id="shopsense-chat-scroll",
+                        flex="1 1 0%",
+                        min_height="0",
+                        class_name="wa-chat-scroll",
+                        width="100%",
+                    ),
+                    whatsapp_chat_composer(
+                        placeholder="Enter your message...",
+                        value=ShopSenseState.assistant_input,
+                        on_change=ShopSenseState.set_assistant_input,
+                        on_submit=lambda _fd: ShopSenseState.ask_assistant(""),
+                        busy=ShopSenseState.assistant_busy,
+                        brand_label="ShopSense AI",
+                    ),
+                    spacing="0",
+                    width="100%",
+                    height="100%",
+                    min_height="0",
+                ),
+                class_name=rx.cond(
+                    ShopSenseState.assistant_fullscreen,
+                    "wa-popup-fullscreen",
+                    "wa-popup-floating",
+                ),
+            ),
+        ),
     )
 
 
@@ -540,108 +633,53 @@ def render_storefront_view() -> rx.Component:
             width="100%",
         ),
         rx.flex(rx.foreach(ShopSenseState.available_categories, _category_tab_btn), wrap="wrap", gap="8px", width="100%"),
-        rx.box(
-            rx.vstack(
-                rx.box(
-                    rx.vstack(
-                        rx.hstack(
-                            rx.vstack(
-                                rx.cond(
-                                    ShopSenseState.has_activity,
-                                    rx.text("Welcome back · Picked for you", weight="bold", size="4", color="#0f172a"),
-                                    rx.text("Curated for you", weight="bold", size="4", color="#0f172a"),
-                                ),
-                                rx.cond(
-                                    ShopSenseState.has_activity,
-                                    rx.text("Personalized from your recent views & searches, ranked by rating & INR savings", size="1", color="#64748b"),
-                                    rx.text("Top-rated in-stock picks matched to your interests & best INR deals", size="1", color="#64748b"),
-                                ),
-                                spacing="1",
-                                align="start",
-                            ),
-                            rx.spacer(),
-                            rx.text(f"{ShopSenseState.spotlight_count} spotlight pick(s) · {ShopSenseState.excluded_out_of_stock} out-of-stock hidden", size="1", color="#64748b"),
-                            width="100%",
-                            align="center",
-                        ),
-                        rx.cond(
-                            ShopSenseState.spotlight_count == 0,
-                            rx.callout("No in-stock recommendations match your current search constraints (product, brand, or INR price range).", icon="info", color_scheme="blue", size="1"),
-                            rx.grid(rx.foreach(ShopSenseState.spotlight_items, _spotlight_card_fn), columns=rx.breakpoints(initial="1", sm="2", md="3"), spacing="3", width="100%"),
-                        ),
-                        spacing="3",
-                        width="100%",
-                    ),
-                    class_name="clean-spotlight",
-                    width="100%",
-                ),
-                rx.hstack(
-                    rx.text(ShopSenseState.selected_category, weight="bold", size="3", color="#0f172a"),
-                    rx.text(f"· {ShopSenseState.catalog_count} product(s)", size="2", color="#64748b"),
-                    spacing="2",
-                    align="baseline",
-                ),
-                rx.cond(
-                    ShopSenseState.catalog_count == 0,
-                    rx.callout("No products match that product, brand, or INR price filter.", icon="info", color_scheme="blue", size="1"),
-                    rx.grid(rx.foreach(ShopSenseState.catalog_items, _catalog_card_fn), columns=rx.breakpoints(initial="1", sm="2", md="3"), spacing="3", width="100%"),
-                ),
-                spacing="3",
-                width="100%",
-            ),
+        rx.vstack(
             rx.box(
                 rx.vstack(
-                    rx.hstack(rx.icon("sparkles", size=18, color="#1b8b9b"), rx.text("AI Shopping Assistant", weight="bold", size="4", color="#0f172a"), spacing="2", align="center"),
-                    rx.text("Ask about any product, INR budget picks, or live stock checks.", size="1", color="#64748b"),
-                    rx.box(
-                        rx.vstack(
-                            prompt_chip_button("Show waterproof running gear under ₹4,000 in stock", lambda: ShopSenseState.ask_assistant("Show waterproof running gear under ₹4,000 in stock")),
-                            prompt_chip_button("Suggest flash deals matching my interests", lambda: ShopSenseState.ask_assistant("Suggest flash deals matching my interests")),
-                            prompt_chip_button("Best ANC headphones under ₹12,000", lambda: ShopSenseState.ask_assistant("Best ANC headphones under ₹12,000")),
-                            spacing="2",
-                            width="100%",
-                        ),
-                        class_name="clean-soft-box",
-                        width="100%",
-                    ),
-                    rx.scroll_area(
+                    rx.hstack(
                         rx.vstack(
                             rx.cond(
-                                ShopSenseState.assistant_messages.length() == 0,
-                                rx.text("Ask a question below or pick a quick prompt above — answers & Add Cart options scroll here.", size="1", color="#64748b"),
-                                rx.foreach(ShopSenseState.assistant_messages, _assistant_msg_item),
+                                ShopSenseState.has_activity,
+                                rx.text("Welcome back · Picked for you", weight="bold", size="4", color="#0f172a"),
+                                rx.text("Curated for you", weight="bold", size="4", color="#0f172a"),
                             ),
                             rx.cond(
-                                ShopSenseState.assistant_busy,
-                                rx.hstack(rx.spinner(size="1"), rx.text("Checking live INR pricing & inventory...", size="2", color="#1e40af"), spacing="2"),
+                                ShopSenseState.has_activity,
+                                rx.text("Personalized from your recent views & searches, ranked by rating & INR savings", size="1", color="#64748b"),
+                                rx.text("Top-rated in-stock picks matched to your interests & best INR deals", size="1", color="#64748b"),
                             ),
-                            spacing="2",
-                            width="100%",
+                            spacing="1",
+                            align="start",
                         ),
-                        height="390px",
-                        type="always",
-                        scrollbars="vertical",
-                        class_name="clean-scroll-box",
+                        rx.spacer(),
+                        rx.text(f"{ShopSenseState.spotlight_count} spotlight pick(s) · {ShopSenseState.excluded_out_of_stock} out-of-stock hidden", size="1", color="#64748b"),
                         width="100%",
+                        align="center",
                     ),
-                    rx.form(
-                        rx.hstack(
-                            rx.input(placeholder="Ask e.g. 'running shoes under ₹4000'...", value=ShopSenseState.assistant_input, on_change=ShopSenseState.set_assistant_input, flex="1", size="2"),
-                            rx.button(rx.icon("send", size=14), rx.text("Ask"), type="submit", size="2", class_name="clean-btn-primary", disabled=ShopSenseState.assistant_busy),
-                            width="100%",
-                            spacing="2",
-                            align="center",
-                        ),
-                        on_submit=lambda _fd: ShopSenseState.ask_assistant(""),
-                        width="100%",
+                    rx.cond(
+                        ShopSenseState.spotlight_count == 0,
+                        rx.callout("No in-stock recommendations match your current search constraints (product, brand, or INR price range).", icon="info", color_scheme="blue", size="1"),
+                        rx.grid(rx.foreach(ShopSenseState.spotlight_items, _spotlight_card_fn), columns=rx.breakpoints(initial="1", sm="2", md="3"), spacing="3", width="100%"),
                     ),
-                    spacing="2",
+                    spacing="3",
                     width="100%",
                 ),
-                class_name="clean-assistant-panel",
+                class_name="clean-spotlight",
                 width="100%",
             ),
-            class_name="exec-split-shop",
+            rx.hstack(
+                rx.text(ShopSenseState.selected_category, weight="bold", size="3", color="#0f172a"),
+                rx.text(f"· {ShopSenseState.catalog_count} product(s)", size="2", color="#64748b"),
+                spacing="2",
+                align="baseline",
+            ),
+            rx.cond(
+                ShopSenseState.catalog_count == 0,
+                rx.callout("No products match that product, brand, or INR price filter.", icon="info", color_scheme="blue", size="1"),
+                rx.grid(rx.foreach(ShopSenseState.catalog_items, _catalog_card_fn), columns=rx.breakpoints(initial="1", sm="2", md="3", lg="4"), spacing="3", width="100%"),
+            ),
+            spacing="3",
+            width="100%",
         ),
         width="100%",
         spacing="3",
@@ -877,4 +915,102 @@ def render_ops_shell() -> rx.Component:
             min_width="0",
         ),
         class_name="exec-split-ops",
+    )
+
+
+def _llm_call_row_fn(row: LLMAuditCallRow) -> rx.Component:
+    return rx.table.row(
+        rx.table.cell(rx.text(row.timestamp_ist, size="1", color="#64748b", white_space="nowrap")),
+        rx.table.cell(rx.text(row.use_case, weight="medium", size="2", color="#0f172a", white_space="nowrap")),
+        rx.table.cell(rx.text(row.query_detail, size="2", color="#1e293b")),
+        rx.table.cell(row.prompt_tokens_str),
+        rx.table.cell(row.completion_tokens_str),
+        rx.table.cell(rx.text(row.total_tokens_str, weight="bold", size="2", color="#1e40af")),
+    )
+
+
+def render_llm_audit_view() -> rx.Component:
+    return rx.vstack(
+        rx.box(
+            rx.hstack(
+                rx.vstack(
+                    rx.hstack(
+                        rx.icon("activity", size=19, color="#14588a"),
+                        rx.text("LLM Token Audit", class_name="clean-page-title"),
+                        spacing="2",
+                        align="center",
+                    ),
+                    rx.text(
+                        "Unified view of total LLM tokens consumed and token usage per query.",
+                        size="2",
+                        color="#64748b",
+                    ),
+                    spacing="1",
+                    align="start",
+                ),
+                rx.spacer(),
+                rx.hstack(
+                    rx.button(
+                        rx.icon("refresh-cw", size=14),
+                        rx.text("Refresh"),
+                        size="2",
+                        class_name="clean-btn-primary",
+                        on_click=ShopSenseState.refresh_llm_audit,
+                    ),
+                    rx.button(
+                        rx.icon("trash-2", size=14),
+                        rx.text("Clear Logs"),
+                        size="2",
+                        class_name="clean-btn-pill",
+                        on_click=ShopSenseState.clear_llm_audit_logs,
+                    ),
+                    spacing="2",
+                ),
+                width="100%",
+                align="center",
+                wrap="wrap",
+            ),
+            class_name="clean-panel",
+            width="100%",
+        ),
+        rx.grid(
+            metric_card("Total Tokens Consumed", ShopSenseState.llm_audit_total_tokens_str, ShopSenseState.llm_audit_tokens_delta),
+            metric_card("Total Queries", ShopSenseState.llm_audit_calls_str, "Unified across all AI use cases"),
+            metric_card("Avg Tokens / Query", ShopSenseState.llm_audit_avg_tokens_str, "Prompt + completion tokens"),
+            columns=rx.breakpoints(initial="1", sm="3"),
+            spacing="3",
+            width="100%",
+        ),
+        rx.cond(
+            ~ShopSenseState.llm_audit_has_data,
+            rx.callout(
+                "No LLM queries recorded yet. Ask a question in AI Chat or Product Q&A and click Refresh.",
+                icon="info",
+                color_scheme="blue",
+                size="2",
+            ),
+            rx.box(
+                rx.table.root(
+                    rx.table.header(
+                        rx.table.row(
+                            rx.table.column_header_cell("Timestamp (IST)"),
+                            rx.table.column_header_cell("Use Case"),
+                            rx.table.column_header_cell("Query / Details"),
+                            rx.table.column_header_cell("Prompt"),
+                            rx.table.column_header_cell("Completion"),
+                            rx.table.column_header_cell("Tokens Used"),
+                        )
+                    ),
+                    rx.table.body(rx.foreach(ShopSenseState.llm_audit_recent_calls, _llm_call_row_fn)),
+                    variant="ghost",
+                    size="2",
+                    width="100%",
+                ),
+                class_name="clean-table-wrap",
+                width="100%",
+            ),
+        ),
+        width="100%",
+        spacing="4",
+        align="start",
     )

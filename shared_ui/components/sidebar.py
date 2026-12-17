@@ -9,7 +9,7 @@ def sidebar_header(title: str | rx.Var[str], icon_name: str = "layers") -> rx.Co
     return rx.hstack(
         rx.hstack(
             rx.box(
-                rx.icon(icon_name, size=18, color="#ffffff"),
+                rx.icon(icon_name, size=18, color="#102a4c"),
                 class_name="sidebar-workspace-badge",
             ),
             rx.text(title, weight="bold", size="3", color="#0f172a"),
@@ -53,7 +53,7 @@ def sidebar_nav_item(
     on_click: Any,
 ) -> rx.Component:
     """Section 2 primary navigation button with dark graphite active state and silver idle state."""
-    icon_color = rx.cond(active, "#ffffff", "#334155") if isinstance(active, rx.Var) else ("#ffffff" if active else "#334155")
+    icon_color = rx.cond(active, "#102a4c", "#334155") if isinstance(active, rx.Var) else ("#102a4c" if active else "#334155")
     btn_class = rx.cond(active, "clean-nav-pill-active", "clean-nav-pill") if isinstance(active, rx.Var) else ("clean-nav-pill-active" if active else "clean-nav-pill")
     return rx.button(
         rx.hstack(

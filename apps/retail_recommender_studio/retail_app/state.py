@@ -10,8 +10,12 @@ import pydantic
 import reflex as rx
 
 _STUDIO_ROOT = Path(__file__).resolve().parents[1]
-if str(_STUDIO_ROOT) not in sys.path:
-    sys.path.insert(0, str(_STUDIO_ROOT))
+_FRAMEWORK_ROOT = Path(__file__).resolve().parents[3]
+for _p in (str(_FRAMEWORK_ROOT), str(_STUDIO_ROOT)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+from core.llm_audit import clear_llm_usage, format_timestamp_ist, summarize_llm_usage
 
 from src.catalog_data import DEFAULT_INR_CATALOG
 from src.catalog_ingestion import parse_uploaded_catalog_files, sync_live_dummyjson_catalog
@@ -140,6 +144,15 @@ class OpsEventRow(pydantic.BaseModel):
     timestamp_utc: str = ""
 
 
+class LLMAuditCallRow(pydantic.BaseModel):
+    timestamp_ist: str = ""
+    use_case: str = ""
+    query_detail: str = ""
+    prompt_tokens_str: str = "0"
+    completion_tokens_str: str = "0"
+    total_tokens_str: str = "0"
+
+
 def _resolve_img_src(image_ref: str) -> str:
     ref = (image_ref or "assets/electronics.svg").strip()
     if ref.startswith(("http://", "https://", "/")):
@@ -198,6 +211,14 @@ def _build_card_item(
     )
 
 
+def _scroll_chat_script(container_id: str):
+    """Scroll a chat container smoothly to the newest bottom message across render frames."""
+    return rx.call_script(
+        f"(function(){{var run=function(){{var el=document.getElementById('{container_id}');"
+        f"if(el){{el.scrollTop=el.scrollHeight;}}}};run();requestAnimationFrame(run);setTimeout(run,60);setTimeout(run,180);}})();"
+    )
+
+
 class ShopSenseState(rx.State):
     """Unified reactive state for Customer Storefront, Product Q&A, and Ops Console."""
 
@@ -232,6 +253,8 @@ class ShopSenseState(rx.State):
     # Assistant & detail Q&A state
     assistant_input: str = ""
     assistant_busy: bool = False
+    assistant_open: bool = False
+    assistant_fullscreen: bool = False
     assistant_messages: list[AssistantMessage] = []
     detail_input: str = ""
     detail_busy: bool = False
@@ -267,9 +290,25 @@ class ShopSenseState(rx.State):
     dummy_replace: bool = False
     ops_busy: bool = False
 
+    # LLM Token Audit screen state
+    llm_audit_total_tokens_str: str = "0"
+    llm_audit_tokens_delta: str = "Prompt: 0 · Completion: 0"
+    llm_audit_calls_str: str = "0"
+    llm_audit_avg_tokens_str: str = "0"
+    llm_audit_has_data: bool = False
+    llm_audit_recent_calls: list[LLMAuditCallRow] = []
+
     @rx.var
     def is_customer(self) -> bool:
         return self.active_role == "Customer"
+
+    @rx.var
+    def is_ops_manager(self) -> bool:
+        return self.active_role == "Ops Manager"
+
+    @rx.var
+    def is_llm_audit(self) -> bool:
+        return self.active_role == "LLM Audit"
 
     @rx.var
     def is_ops_uplift(self) -> bool:
@@ -532,6 +571,25 @@ class ShopSenseState(rx.State):
             self.api_discount_pct = str(int(first.get("discount_pct") or 0))
             self.api_promo_label = str(first.get("promo_label") or "")
 
+    def _refresh_llm_audit(self) -> None:
+        summary = summarize_llm_usage(studio=None)
+        self.llm_audit_total_tokens_str = f"{summary['total_tokens']:,}"
+        self.llm_audit_tokens_delta = f"Prompt: {summary['prompt_tokens']:,} · Completion: {summary['completion_tokens']:,}"
+        self.llm_audit_calls_str = f"{summary['total_calls']:,}"
+        self.llm_audit_avg_tokens_str = f"{summary['avg_tokens_per_call']:,}"
+        self.llm_audit_has_data = bool(summary["total_calls"] > 0)
+        self.llm_audit_recent_calls = [
+            LLMAuditCallRow(
+                timestamp_ist=format_timestamp_ist(str(c.get("timestamp_utc") or c.get("timestamp_ist") or "")),
+                use_case=str(c.get("use_case") or ""),
+                query_detail=str(c.get("query_detail") or c.get("prompt_preview") or "—"),
+                prompt_tokens_str=f"{int(c.get('prompt_tokens') or 0):,}",
+                completion_tokens_str=f"{int(c.get('completion_tokens') or 0):,}",
+                total_tokens_str=f"{int(c.get('total_tokens') or 0):,}",
+            )
+            for c in summary["recent_calls"]
+        ]
+
     @rx.event
     def init_app(self) -> None:
         self._ensure_seeded()
@@ -544,16 +602,31 @@ class ShopSenseState(rx.State):
             self.memory_loaded = True
         self._refresh_storefront()
         self._refresh_ops()
+        self._refresh_llm_audit()
 
     @rx.event
     def set_active_role(self, role: str) -> None:
-        if role in ("Customer", "Ops Manager"):
+        if role in ("Customer", "Ops Manager", "LLM Audit"):
             self.active_role = role
             if role == "Customer":
                 self.detail_sku_id = ""
                 self._refresh_storefront()
+            elif role == "LLM Audit":
+                self.assistant_open = False
+                self._refresh_llm_audit()
             else:
+                self.assistant_open = False
                 self._refresh_ops()
+
+    @rx.event
+    def refresh_llm_audit(self) -> None:
+        self._refresh_llm_audit()
+
+    @rx.event
+    def clear_llm_audit_logs(self):
+        removed = clear_llm_usage(studio=None)
+        self._refresh_llm_audit()
+        return rx.toast.info(f"Cleared {removed} LLM token audit record(s).")
 
     @rx.event
     def set_ops_tab(self, tab: str) -> None:
@@ -699,6 +772,39 @@ class ShopSenseState(rx.State):
         self.assistant_input = val
 
     @rx.event
+    def open_assistant(self):
+        self.assistant_open = True
+        return _scroll_chat_script("shopsense-chat-scroll")
+
+    @rx.event
+    def toggle_assistant(self):
+        self.assistant_open = not self.assistant_open
+        if self.assistant_open:
+            return _scroll_chat_script("shopsense-chat-scroll")
+        self.assistant_fullscreen = False
+
+    @rx.event
+    def close_assistant(self) -> None:
+        self.assistant_open = False
+        self.assistant_fullscreen = False
+
+    @rx.event
+    def toggle_assistant_fullscreen(self):
+        self.assistant_fullscreen = not self.assistant_fullscreen
+        return _scroll_chat_script("shopsense-chat-scroll")
+
+    @rx.event
+    def clear_assistant_chat(self) -> None:
+        self.assistant_messages = []
+
+    @rx.event
+    def clear_detail_chat(self) -> None:
+        if self.detail_sku_id and self.detail_sku_id in self.detail_chats:
+            chats = dict(self.detail_chats)
+            chats.pop(self.detail_sku_id, None)
+            self.detail_chats = chats
+
+    @rx.event
     async def ask_assistant(self, prompt_text: str = ""):
         q = (prompt_text or self.assistant_input or "").strip()
         if not q or self.assistant_busy:
@@ -709,6 +815,7 @@ class ShopSenseState(rx.State):
         msgs.append(AssistantMessage(role="user", content=q))
         self.assistant_messages = msgs
         yield
+        yield _scroll_chat_script("shopsense-chat-scroll")
 
         try:
             ans = await asyncio.to_thread(
@@ -745,6 +852,7 @@ class ShopSenseState(rx.State):
             self.assistant_messages = msgs
         finally:
             self.assistant_busy = False
+        yield _scroll_chat_script("shopsense-chat-scroll")
 
     @rx.event
     def set_detail_input(self, val: str) -> None:
@@ -769,6 +877,7 @@ class ShopSenseState(rx.State):
         chats[sid] = sku_msgs
         self.detail_chats = chats
         yield
+        yield _scroll_chat_script("shopsense-detail-chat-scroll")
 
         try:
             ans = await asyncio.to_thread(answer_product_question, q, sku, True)
@@ -785,6 +894,7 @@ class ShopSenseState(rx.State):
             self.detail_chats = chats
         finally:
             self.detail_busy = False
+        yield _scroll_chat_script("shopsense-detail-chat-scroll")
 
     @rx.event
     def download_uplift_pdf(self):

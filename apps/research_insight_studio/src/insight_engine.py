@@ -132,6 +132,9 @@ def enrich_paper_insights(paper: dict[str, Any], use_ai: bool = True) -> dict[st
         reply = client.generate(
             prompt,
             system_instruction="You are a pharmaceutical R&D scientific literature analyst. Summarize concisely using only facts present in the text.",
+            use_case="Paper AI Insights",
+            studio="research_insight_studio",
+            query_summary=f"Paper insights: {paper.get('title') or paper.get('paper_id')}",
         )
         if reply and "DEMO MODE" not in reply:
             for line in reply.splitlines():
@@ -299,6 +302,9 @@ def answer_research_question(
                 ai_ans = client.generate(
                     prompt,
                     system_instruction="You are a life sciences R&D assistant. Base claims strictly on the retrieved passages and cite sources.",
+                    use_case="Research Literature Q&A",
+                    studio="research_insight_studio",
+                    query_summary=question,
                 )
                 if ai_ans and "DEMO MODE" not in ai_ans:
                     return {

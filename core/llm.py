@@ -1,5 +1,8 @@
+import time
 from typing import Optional
+
 from core.config import GEMINI_API_KEY, GEMINI_MODEL
+from core.llm_audit import estimate_tokens, record_llm_usage
 
 _FALLBACK_MODELS = ("gemini-3.1-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash")
 _RESOLVED_MODEL_CACHE: dict[str, str] = {}
@@ -61,12 +64,40 @@ class LLMClient:
         except Exception:
             return None
 
-    def generate(self, prompt: str, system_instruction: Optional[str] = None) -> str:
-        if not self.client:
-            return self._demo_response(prompt)
+    def generate(
+        self,
+        prompt: str,
+        system_instruction: Optional[str] = None,
+        *,
+        use_case: str = "General LLM Call",
+        studio: str = "core",
+        query_summary: str = "",
+        track_usage: bool = True,
+    ) -> str:
+        t0 = time.perf_counter()
         full_prompt = prompt
         if system_instruction:
             full_prompt = f"System instructions:\n{system_instruction}\n\nUser request:\n{prompt}"
+
+        if not self.client:
+            reply = self._demo_response(prompt)
+            if track_usage:
+                try:
+                    record_llm_usage(
+                        use_case=use_case,
+                        model=f"{self.model} (demo)",
+                        prompt_tokens=estimate_tokens(full_prompt),
+                        completion_tokens=estimate_tokens(reply),
+                        studio=studio,
+                        latency_ms=(time.perf_counter() - t0) * 1000.0,
+                        token_source="estimated",
+                        status="DEMO",
+                        prompt_preview=prompt,
+                        query_detail=query_summary or prompt,
+                    )
+                except Exception:
+                    pass
+            return reply
 
         config = self._fast_config()
         last_exc: Exception | None = None
@@ -92,7 +123,41 @@ class LLMClient:
                         raise
                 _RESOLVED_MODEL_CACHE[GEMINI_MODEL] = model_name
                 self.model = model_name
-                return response.text or "The model returned an empty response."
+                reply_text = response.text or "The model returned an empty response."
+
+                if track_usage:
+                    usage = getattr(response, "usage_metadata", None)
+                    p_tok = int(getattr(usage, "prompt_token_count", 0) or 0) if usage is not None else 0
+                    c_tok = int(getattr(usage, "candidates_token_count", 0) or 0) if usage is not None else 0
+                    th_tok = int(getattr(usage, "thoughts_token_count", 0) or 0) if usage is not None else 0
+                    t_tok = int(getattr(usage, "total_token_count", 0) or 0) if usage is not None else 0
+                    if usage is not None and (p_tok > 0 or c_tok > 0 or t_tok > 0):
+                        tok_src = "usage_metadata"
+                        if t_tok <= 0:
+                            t_tok = p_tok + c_tok + th_tok
+                    else:
+                        tok_src = "estimated"
+                        p_tok = estimate_tokens(full_prompt)
+                        c_tok = estimate_tokens(reply_text)
+                        t_tok = p_tok + c_tok
+                    try:
+                        record_llm_usage(
+                            use_case=use_case,
+                            model=model_name,
+                            prompt_tokens=p_tok,
+                            completion_tokens=c_tok,
+                            total_tokens=t_tok,
+                            studio=studio,
+                            latency_ms=(time.perf_counter() - t0) * 1000.0,
+                            token_source=tok_src,
+                            status="LIVE",
+                            prompt_preview=prompt,
+                            query_detail=query_summary or prompt,
+                        )
+                    except Exception:
+                        pass
+
+                return reply_text
             except Exception as exc:
                 last_exc = exc
                 if not self._is_retryable_model_error(exc):

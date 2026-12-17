@@ -5,7 +5,9 @@ import reflex as rx
 
 from shared_ui import create_studio_app
 from .components import (
+    render_assistant_overlay,
     render_header,
+    render_llm_audit_view,
     render_ops_shell,
     render_product_detail_view,
     render_storefront_view,
@@ -31,11 +33,16 @@ def index() -> rx.Component:
                     render_product_detail_view(),
                     render_storefront_view(),
                 ),
-                render_ops_shell(),
+                rx.cond(
+                    ShopSenseState.is_llm_audit,
+                    render_llm_audit_view(),
+                    render_ops_shell(),
+                ),
             ),
             width="100%",
             spacing="3",
         ),
+        rx.cond(ShopSenseState.is_customer, render_assistant_overlay()),
         class_name="clean-shell",
         width="100%",
     )

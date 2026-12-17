@@ -35,11 +35,27 @@ _STOPWORDS = {
     "under", "below", "less", "than", "within", "max", "maximum", "min", "minimum",
     "budget", "above", "over", "more", "greater", "between", "upto", "up", "at",
     "least", "starting", "with", "for", "from", "by", "brand", "in", "on", "to",
-    "of", "is", "are", "my", "show", "find", "need", "want", "best", "good",
-    "stock", "right", "now", "inr", "rs", "about", "anything", "tell", "gear",
-    "product", "products", "flash", "deal", "deals", "matching", "interests",
-    "session", "suggest", "worth", "buying", "key", "specs", "value", "money",
-    "active", "check", "regarding", "the", "and", "or",
+    "of", "is", "are", "was", "were", "be", "been", "being", "am", "im",
+    "re", "ve", "ll", "whats", "thats", "wheres",
+    "my", "me", "us", "you", "your", "yours", "we", "our", "they", "them",
+    "show", "find", "need", "want", "best", "good", "top", "nice", "great",
+    "highest", "higest", "lowest", "most", "least", "valued", "rated", "rating",
+    "reviewed", "reviews", "expensive", "costliest", "priciest", "costly",
+    "cheapest", "cheap", "affordable", "popular", "trending", "biggest", "largest",
+    "stock", "right", "now", "inr", "rs", "about", "anything", "something",
+    "tell", "gear", "product", "products", "item", "items", "flash", "deal", "deals",
+    "matching", "interests", "session", "suggest", "recommend", "recommendation",
+    "recommendations", "looking", "look", "search", "please", "pls", "kindly",
+    "can", "could", "would", "will", "should", "may", "might", "give", "get",
+    "list", "any", "some", "have", "has", "had", "got", "do", "does", "did",
+    "what", "which", "where", "who", "when", "how", "much", "many",
+    "price", "cost", "available", "availability", "there", "here", "these",
+    "those", "this", "that", "it", "its", "options", "option", "choices", "choice",
+    "pair", "one", "ones", "help", "hi", "hello", "hey", "like", "prefer",
+    "really", "very", "too", "also", "only", "just", "still", "already",
+    "worth", "buying", "buy", "key", "specs", "value", "money", "active",
+    "check", "regarding", "sell", "selling", "carry", "offer", "offers",
+    "discount", "discounted", "sale", "the", "and", "or",
 }
 
 
@@ -68,6 +84,7 @@ def parse_search_constraints(
             "brand_filters": [],
             "brand_mode": "all",
             "sku_id_exact": None,
+            "sort_intent": None,
             "tokens": [],
         }
 
@@ -80,6 +97,7 @@ def parse_search_constraints(
             "brand_filters": [],
             "brand_mode": "all",
             "sku_id_exact": work,
+            "sort_intent": None,
             "tokens": [],
         }
 
@@ -163,6 +181,30 @@ def parse_search_constraints(
                 brand_filters.append(b)
             work = re.sub(rf"\b{re.escape(b)}\b", " ", work)
 
+    sort_intent: str | None = None
+    if re.search(
+        r"\b(?:highest|higest|top|best|most)\s+(?:rated|rating|reviewed|reviews|popular)\b"
+        r"|\b(?:top[- ]?rated|highest[- ]?rated|best[- ]?rated|rated|rating|popular|trending)\b",
+        work,
+    ):
+        sort_intent = "rating_desc"
+    elif re.search(
+        r"\b(?:cheapest|lowest\s+price[sd]?|least\s+expensive|most\s+affordable|lowest\s+cost)\b",
+        work,
+    ):
+        sort_intent = "price_asc"
+    elif re.search(
+        r"\b(?:highest|higest|biggest|largest|max(?:imum)?|best|top)\s+(?:discount[s]?|offer[s]?|deal[s]?|saving[s]?|off)\b",
+        work,
+    ):
+        sort_intent = "discount_desc"
+    elif re.search(
+        r"\b(?:highest|higest|max(?:imum)?|top|most)\s+(?:price[sd]?|valued?|costly|expensive|cost|premium)\b"
+        r"|\b(?:expensive|costliest|priciest|costly|valued)\b",
+        work,
+    ):
+        sort_intent = "price_desc"
+
     brand_mode = "any" if (len(brand_filters) > 1 and re.search(r"\bor\b", raw.lower())) else "all"
     raw_tokens = re.findall(r"[a-z0-9]{2,}", work)
     tokens = [
@@ -176,6 +218,7 @@ def parse_search_constraints(
         "brand_filters": brand_filters,
         "brand_mode": brand_mode,
         "sku_id_exact": None,
+        "sort_intent": sort_intent,
         "tokens": tokens,
     }
 
@@ -283,6 +326,7 @@ def recommend_products(
         disliked_ids |= set(persisted["disliked_skus"])
 
     constraints = parse_search_constraints(query_text, known_brands=known_brands)
+    sort_intent = constraints.get("sort_intent")
     max_budget = constraints["max_price_inr"] or int(anonymized_session.get("budget_max_inr") or 100000)
 
     has_active_query = bool(query_text.strip())
@@ -409,10 +453,28 @@ def recommend_products(
         if sid in disliked_ids:
             score -= 5.0
 
+        if sort_intent == "price_desc":
+            reasons.insert(0, f"Highest INR value ({format_inr(final_price)})")
+        elif sort_intent == "price_asc":
+            reasons.insert(0, f"Lowest INR price ({format_inr(final_price)})")
+        elif sort_intent == "rating_desc":
+            reasons.insert(0, f"Top-rated ({rating:.1f}★)")
+        elif sort_intent == "discount_desc" and discount_pct > 0:
+            reasons.insert(0, f"{discount_pct}% OFF")
+
         rationale = " · ".join(reasons[:3]) if reasons else f"Top-rated in {sku.get('category')} ({sku.get('rating')}★)"
         scored.append((score, {**sku, **pricing, "ai_rationale": rationale}, rationale))
 
-    scored.sort(key=lambda item: (item[0], float(item[1].get("rating", 0.0)), item[1].get("discount_pct", 0)), reverse=True)
+    if sort_intent == "price_desc":
+        scored.sort(key=lambda item: (int(item[1].get("final_price_inr", 0)), float(item[1].get("rating", 0.0)), item[0]), reverse=True)
+    elif sort_intent == "price_asc":
+        scored.sort(key=lambda item: (-int(item[1].get("final_price_inr", 0)), float(item[1].get("rating", 0.0)), item[0]), reverse=True)
+    elif sort_intent == "rating_desc":
+        scored.sort(key=lambda item: (float(item[1].get("rating", 0.0)), int(item[1].get("review_count", 0)), item[0]), reverse=True)
+    elif sort_intent == "discount_desc":
+        scored.sort(key=lambda item: (int(item[1].get("discount_pct", 0)), float(item[1].get("rating", 0.0)), item[0]), reverse=True)
+    else:
+        scored.sort(key=lambda item: (item[0], float(item[1].get("rating", 0.0)), item[1].get("discount_pct", 0)), reverse=True)
     picks = [item[1] for item in scored[:top_k]]
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
 
@@ -490,6 +552,9 @@ def answer_shopping_assistant(
                         "You are ShopSense AI, an embedded retail shopping assistant. Cite only SKUs, specs, INR prices, "
                         "and live stock statuses present in the context."
                     ),
+                    use_case="AI Shopping Assistant",
+                    studio="retail_recommender_studio",
+                    query_summary=question,
                 )
                 if ai_reply and "DEMO MODE" not in ai_reply:
                     return {
@@ -545,6 +610,9 @@ def answer_product_question(
                     system_instruction=(
                         "You are ShopSense AI, a helpful product specialist. Never invent unverified hardware/material specs."
                     ),
+                    use_case="Product Detail Q&A",
+                    studio="retail_recommender_studio",
+                    query_summary=f"{sku.get('title', sku.get('sku_id', ''))}: {question}",
                 )
                 if ai_reply and "DEMO MODE" not in ai_reply:
                     return {

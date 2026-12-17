@@ -264,6 +264,9 @@ def _enrich_with_gemini(
     ai_overview = client.generate(
         exec_prompt,
         system_instruction="Produce accurate, concise IT-services technical documentation grounded strictly in observed codebase metadata.",
+        use_case="Repo Architecture Overview",
+        studio="legacy_doc_studio",
+        query_summary=f"Repository overview: {repo_name}",
     )
 
     # Batch up to top 8 code modules for richer AI per-module narrative (keeping prompts bounded)
@@ -287,7 +290,12 @@ def _enrich_with_gemini(
             "Write a tight 3-sentence technical explanation covering business purpose, inputs/outputs/side-effects, and maintenance caution."
         )
         try:
-            ai_summary = client.generate(prompt)
+            ai_summary = client.generate(
+                prompt,
+                use_case="Module Technical Summary",
+                studio="legacy_doc_studio",
+                query_summary=f"Module summary: {mod['path']}",
+            )
             if ai_summary and "DEMO MODE" not in ai_summary:
                 module_docs[mod["path"]]["summary"] = ai_summary.strip()
                 module_docs[mod["path"]]["generation_mode"] = f"Gemini AI ({client.model})"
@@ -559,6 +567,9 @@ def answer_codebase_question(
                 ai_ans = client.generate(
                     prompt,
                     system_instruction="You are an enterprise legacy codebase architect. Answer strictly from provided source excerpts and parsed dependencies.",
+                    use_case="Codebase Q&A",
+                    studio="legacy_doc_studio",
+                    query_summary=question,
                 )
                 if ai_ans and "DEMO MODE" not in ai_ans:
                     return {

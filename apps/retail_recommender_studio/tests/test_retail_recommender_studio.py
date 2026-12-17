@@ -230,10 +230,23 @@ class RetailRecommenderStudioTests(unittest.TestCase):
             rec_repeated = recommend_products(guest_anon, query_text="", top_k=3, base_dir=cdir)
             self.assertEqual(rec_repeated["recommendations"][0]["sku_id"], "SKU-FT-501")
 
-            # Conversational assistant grounded in INR & stock
+            # Conversational assistant grounded in INR & stock (including natural pronouns/filler)
             chat_res = answer_shopping_assistant("Show wireless headphones under ₹9000", anon, use_ai=False, base_dir=cdir)
             self.assertTrue(chat_res["products"])
             self.assertIn("₹", chat_res["reply"])
+            chat_wireless = answer_shopping_assistant("suggest me wireless headphone", anon, use_ai=False, base_dir=cdir)
+            self.assertTrue({p["sku_id"] for p in chat_wireless["products"]} & {"SKU-EL-101", "SKU-EL-103"})
+            chat_anc = answer_shopping_assistant("Suggest me ANC headphones", anon, use_ai=False, base_dir=cdir)
+            self.assertTrue({p["sku_id"] for p in chat_anc["products"]} & {"SKU-EL-101", "SKU-EL-103"})
+            chat_high_val = answer_shopping_assistant("What's the higest valued product available", anon, use_ai=False, base_dir=cdir)
+            self.assertTrue(chat_high_val["products"])
+            self.assertEqual(chat_high_val["products"][0]["sku_id"], "SKU-HM-301")
+            chat_rated_shoe = answer_shopping_assistant("highest rated shoe", anon, use_ai=False, base_dir=cdir)
+            self.assertTrue(chat_rated_shoe["products"])
+            self.assertEqual(chat_rated_shoe["products"][0]["sku_id"], "SKU-FW-202")
+            chat_expensive_hp = answer_shopping_assistant("most expensive headphone", anon, use_ai=False, base_dir=cdir)
+            self.assertTrue(chat_expensive_hp["products"])
+            self.assertEqual(chat_expensive_hp["products"][0]["sku_id"], "SKU-EL-103")
 
             # Single-product View Q&A grounded in that SKU
             prod_qa = answer_product_question("What is the battery life?", DEFAULT_INR_CATALOG[0], use_ai=False)
