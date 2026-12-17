@@ -563,23 +563,13 @@ def render_architecture_tab() -> rx.Component:
                 rx.text("Interactive cross-module dependency explorer", weight="bold", size="3", color="#0f172a"),
                 rx.flex(rx.foreach(LegacyDocState.graph_nodes, _node_badge_btn), wrap="wrap", gap="8px"),
                 rx.grid(
-                    rx.box(
-                        rx.vstack(
-                            rx.text("Top coupled modules (degree)", weight="bold", size="2", color="#0f172a"),
-                            rx.recharts.bar_chart(
-                                rx.recharts.bar(data_key="connections", fill="#2563eb", radius=[6, 6, 0, 0]),
-                                rx.recharts.x_axis(data_key="module"),
-                                rx.recharts.y_axis(),
-                                rx.recharts.cartesian_grid(stroke_dasharray="3 3", stroke="#dbe3ee"),
-                                rx.recharts.graphing_tooltip(),
-                                data=LegacyDocState.node_coupling_chart,
-                                width="100%",
-                                height=220,
-                            ),
-                            spacing="2",
-                            width="100%",
-                        ),
-                        class_name="clean-soft-box",
+                    bar_chart_card(
+                        "Top coupled modules (degree)",
+                        LegacyDocState.node_coupling_chart,
+                        "module",
+                        "connections",
+                        height=220,
+                        soft=True,
                     ),
                     rx.box(
                         rx.vstack(

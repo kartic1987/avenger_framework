@@ -22,6 +22,7 @@ def default_reflex_theme(
     accent_color: str = "blue",
     gray_color: str = "slate",
     radius: str = "small",
+    scaling: str = "90%",
 ) -> rx.Component:
     """Standard light Radix theme matched with the pastel-frosted stylesheet."""
     return rx.theme(
@@ -29,6 +30,7 @@ def default_reflex_theme(
         accent_color=accent_color,
         gray_color=gray_color,
         radius=radius,
+        scaling=scaling,
     )
 
 

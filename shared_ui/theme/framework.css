@@ -46,6 +46,7 @@ html, body {
   background: var(--metal-canvas) !important;
   background-attachment: fixed !important;
   color: var(--ink-primary);
+  font-size: 14.5px;
   margin: 0;
   min-height: 100vh;
 }
@@ -356,7 +357,7 @@ html, body {
 
 .clean-page-title {
   color: #0f172a !important;
-  font-size: 1.5rem !important;
+  font-size: 1.32rem !important;
   font-weight: 600 !important;
   letter-spacing: -0.02em;
   line-height: 1.25;
@@ -1010,4 +1011,19 @@ html, body {
 .wa-popup-floating .wa-send-fab,
 .wa-popup-fullscreen .wa-send-fab {
   margin-right: 0 !important;
+}
+
+.recharts-legend-item-text {
+  color: #475569 !important;
+  font-size: 0.72rem !important;
+}
+
+.recharts-default-tooltip {
+  font-size: 11px !important;
+  line-height: 1.35 !important;
+}
+
+.recharts-tooltip-label,
+.recharts-tooltip-item {
+  font-size: 11px !important;
 }
