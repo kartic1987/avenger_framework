@@ -1,10 +1,13 @@
+import logging
 import time
 from typing import Optional
 
 from core.config import GEMINI_API_KEY, GEMINI_MODEL
 from core.llm_audit import estimate_tokens, record_llm_usage
 
-_FALLBACK_MODELS = ("gemini-3.1-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash")
+logger = logging.getLogger(__name__)
+
+_FALLBACK_MODELS = ("gemini-3.1-flash-lite", "gemini-3.5-flash-lite")
 _RESOLVED_MODEL_CACHE: dict[str, str] = {}
 
 
@@ -20,8 +23,8 @@ class LLMClient:
                 self.client = genai.Client(
                     api_key=GEMINI_API_KEY,
                     http_options=types.HttpOptions(
-                        timeout=10000,
-                        retry_options=types.HttpRetryOptions(attempts=1),
+                        timeout=25000,
+                        retry_options=types.HttpRetryOptions(attempts=2),
                     ),
                 )
             except Exception as exc:
@@ -45,13 +48,19 @@ class LLMClient:
 
     @staticmethod
     def _is_retryable_model_error(exc: Exception) -> bool:
+        if isinstance(exc, (TimeoutError, ConnectionError)):
+            return True
         code = getattr(exc, "code", None)
-        if code in {404, 429, 503, 504}:
+        if code in {404, 408, 429, 500, 502, 503, 504}:
             return True
         msg = str(exc).upper()
         return any(
             token in msg
-            for token in ("503", "504", "404", "UNAVAILABLE", "DEADLINE_EXCEEDED", "NOT_FOUND", "TIMEOUT")
+            for token in (
+                "500", "502", "503", "504", "404", "408", "429",
+                "UNAVAILABLE", "DEADLINE_EXCEEDED", "NOT_FOUND", "TIMEOUT", "TIMED OUT",
+                "CONNECTION", "RESET",
+            )
         )
 
     @staticmethod
@@ -99,9 +108,11 @@ class LLMClient:
                     pass
             return reply
 
-        config = self._fast_config()
+        fast_cfg = self._fast_config()
         last_exc: Exception | None = None
         for model_name in self._candidate_models():
+            # gemini-3.5-flash-lite rejects thinking_budget=0 with 400 INVALID_ARGUMENT
+            config = None if "3.5" in model_name else fast_cfg
             try:
                 kwargs = {"model": model_name, "contents": full_prompt}
                 if config is not None:
@@ -114,7 +125,10 @@ class LLMClient:
                         contents=full_prompt,
                     )
                 except Exception as inner_exc:
-                    if config is not None and getattr(inner_exc, "code", None) == 400:
+                    if config is not None and (
+                        getattr(inner_exc, "code", None) == 400
+                        or "INVALID_ARGUMENT" in str(inner_exc).upper()
+                    ):
                         response = self.client.models.generate_content(
                             model=model_name,
                             contents=full_prompt,
@@ -160,8 +174,28 @@ class LLMClient:
                 return reply_text
             except Exception as exc:
                 last_exc = exc
+                logger.warning("LLM call failed on model %s (%s): %s", model_name, use_case, exc)
                 if not self._is_retryable_model_error(exc):
-                    raise
+                    break
+
+        if track_usage and last_exc is not None:
+            try:
+                est_p = estimate_tokens(full_prompt)
+                record_llm_usage(
+                    use_case=use_case,
+                    model=self.model,
+                    prompt_tokens=est_p,
+                    completion_tokens=0,
+                    total_tokens=est_p,
+                    studio=studio,
+                    latency_ms=(time.perf_counter() - t0) * 1000.0,
+                    token_source="estimated",
+                    status="ERROR",
+                    prompt_preview=prompt,
+                    query_detail=f"[ERROR: {type(last_exc).__name__}] {query_summary or prompt}",
+                )
+            except Exception:
+                pass
         raise last_exc  # type: ignore[misc]
 
     @staticmethod

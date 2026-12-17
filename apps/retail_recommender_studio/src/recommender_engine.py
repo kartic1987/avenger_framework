@@ -1,6 +1,7 @@
 """Personalized real-time product recommendation & conversational shopping engine (INR)."""
 
 from collections import Counter
+import logging
 from pathlib import Path
 import re
 import sys
@@ -22,6 +23,7 @@ from .vector_store import (
 )
 
 _LLM_SINGLETON: LLMClient | None = None
+_logger = logging.getLogger(__name__)
 
 
 def _get_llm_client() -> LLMClient:
@@ -563,8 +565,8 @@ def answer_shopping_assistant(
                         "mode": f"ChromaDB + Gemini AI ({client.model})",
                         "latency_ms": rec_bundle["latency_ms"],
                     }
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.warning("AI Shopping Assistant LLM fallback triggered: %s", exc)
 
     min_price = min(p["final_price_inr"] for p in picks)
     return {
@@ -602,13 +604,14 @@ def answer_product_question(
                     f"Description: {sku.get('description', '')}\n"
                     f"Tags: {', '.join(sku.get('tags') or [])}\n\n"
                     f"Customer Question: {question}\n\n"
-                    "Answer the customer's question concisely (2-4 sentences) using only the verified product facts above. "
-                    "Mention live INR (₹) pricing or stock only if relevant. If a spec isn't listed, state that clearly without guessing."
+                    "Answer the customer's question concisely (2-4 sentences) using the verified product facts above. "
+                    "Evaluate practical suitability honestly (for example, road running shoes vs trekking trails) based on its listed category and design, "
+                    "include live INR (₹) pricing or stock only if relevant, and never invent unlisted hardware/material specs."
                 )
                 ai_reply = client.generate(
                     prompt,
                     system_instruction=(
-                        "You are ShopSense AI, a helpful product specialist. Never invent unverified hardware/material specs."
+                        "You are ShopSense AI, a helpful product specialist. Give practical buying guidance grounded in listed product facts without inventing specs."
                     ),
                     use_case="Product Detail Q&A",
                     studio="retail_recommender_studio",
@@ -620,8 +623,8 @@ def answer_product_question(
                         "mode": f"Product AI ({client.model})",
                         "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
                     }
-        except Exception:
-            pass
+        except Exception as exc:
+            _logger.warning("Product Detail Q&A LLM fallback triggered: %s", exc)
 
     promo_str = (
         f" currently **{pricing['discount_pct']}% OFF** ({format_inr(pricing['final_price_inr'])} vs MRP {format_inr(pricing['mrp_inr'])})"

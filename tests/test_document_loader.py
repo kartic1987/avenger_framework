@@ -117,8 +117,6 @@ class DocumentLoaderAndLLMTests(unittest.TestCase):
                 self.tried.append(model)
                 if model == "gemini-3.1-flash-lite":
                     raise RuntimeError("503 UNAVAILABLE")
-                if model == "gemini-3.6-flash":
-                    raise RuntimeError("504 DEADLINE_EXCEEDED")
                 return type("Resp", (), {"text": f"ok from {model}"})()
 
         class _FakeClient:
@@ -128,15 +126,16 @@ class DocumentLoaderAndLLMTests(unittest.TestCase):
         with (
             patch("core.llm.GEMINI_API_KEY", ""),
             patch("core.llm.GEMINI_MODEL", "gemini-3.1-flash-lite"),
+            patch("core.llm.record_llm_usage"),
             patch.dict("core.llm._RESOLVED_MODEL_CACHE", {}, clear=True),
         ):
             llm = LLMClient()
             llm.client = _FakeClient()
             out = llm.generate("Say hello")
-            self.assertEqual(out, "ok from gemini-3.8-flash")
+            self.assertEqual(out, "ok from gemini-3.5-flash-lite")
             self.assertEqual(
                 llm.client.models.tried,
-                ["gemini-3.1-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash"],
+                ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite"],
             )
 
 
